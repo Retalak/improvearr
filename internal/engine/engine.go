@@ -306,6 +306,9 @@ func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) 
 	if !ok {
 		return nil, fmt.Errorf("unknown instance %q", c.Instance)
 	}
+	if inst.Config.DryRun {
+		return nil, fmt.Errorf("dry run is enabled for %s; nothing can be grabbed or imported", inst.Config.Name)
+	}
 	switch c.Status {
 	case store.StatusHeld:
 		if busy, err := e.store.GroupBusy(ctx, c.GroupKey); err != nil || busy {

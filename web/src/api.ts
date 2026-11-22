@@ -55,6 +55,7 @@ export interface Service {
   name: string
   kind: string
   mode?: string
+  dryRun?: boolean
   ok: boolean
   error?: string
 }

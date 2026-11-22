@@ -419,3 +419,81 @@ func TestPushPlaybackGate(t *testing.T) {
 		t.Fatal("expected push once playback stopped")
 	}
 }
+
+// ---- dry run ----
+
+func TestDryRunHoldsIndefinitely(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{Delay: config.Duration(time.Hour), MaxHold: config.Duration(time.Hour)}, nil)
+	inst := h.e.instances["sonarr"]
+	inst.Config.DryRun = true
+
+	worse := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	best := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD")
+	for i := 0; i < 3; i++ {
+		*h.now = h.now.Add(24 * time.Hour) // far past delay + max_hold
+		h.e.Tick(ctx)
+	}
+	if len(h.client.items) != 0 || len(h.sonarr.pushed) != 0 || len(h.sonarr.imports) != 0 {
+		t.Fatal("dry run must not download, push or import")
+	}
+	if got := h.get(t, best.ID); got.Status != store.StatusHeld || got.Reason != "dry run: would download via qbit" {
+		t.Fatalf("best release: got %s (%q)", got.Status, got.Reason)
+	}
+	if got := h.get(t, worse.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "better release") {
+		t.Fatalf("other release: got %s (%q)", got.Status, got.Reason)
+	}
+	if _, err := h.e.Force(ctx, best.ID); err == nil || !strings.Contains(err.Error(), "dry run") {
+		t.Fatalf("force must be refused in dry run, got %v", err)
+	}
+
+	// Turning dry run off lets holds proceed (max_hold 0 here, so nothing expires).
+	inst.Config.DryRun = false
+	inst.Config.Rules.MaxHold = 0
+	h.e.Tick(ctx)
+	if got := h.get(t, best.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("after disabling dry run the best release should download, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestDryRunPushModeRespectsGates(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "push", config.Rules{Playback: config.Playback{Enabled: true, Scope: "item"}}, tracearrServer(t, &watching))
+	h.sonarr.profile.UpgradeAllowed = true
+	h.e.instances["sonarr"].Config.DryRun = true
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); !strings.Contains(got.Reason, "alice") {
+		t.Fatalf("gates should still be reported in dry run, got %q", got.Reason)
+	}
+	watching = false
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusHeld || got.Reason != "dry run: would push to sonarr" || len(h.sonarr.pushed) != 0 {
+		t.Fatalf("expected a dry-run push note and no push, got %s (%q), pushed=%v", got.Status, got.Reason, h.sonarr.pushed)
+	}
+}
+
+func TestDryRunDoesNotImportOrRemove(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx) // download started before dry run was turned on
+	h.e.instances["sonarr"].Config.DryRun = true
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	got := h.get(t, c.ID)
+	if got.Status != store.StatusDownloaded || got.Reason != "dry run: would import 1 file(s) into sonarr" {
+		t.Fatalf("got %s (%q)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.imports) != 0 {
+		t.Fatal("dry run must not import")
+	}
+	if err := h.e.Reject(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.client.removed) != 0 {
+		t.Fatal("dry run must not remove downloads")
+	}
+}

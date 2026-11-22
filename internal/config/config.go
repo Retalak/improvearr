@@ -25,6 +25,10 @@ type Config struct {
 	DownloadClients []DownloadClient `yaml:"download_clients" json:"download_clients"`
 	// Rules are the global upgrade rules. Each instance may override any field.
 	Rules Rules `yaml:"rules" json:"rules"`
+	// DryRun evaluates and holds releases as usual but never downloads, pushes or
+	// imports anything. Held releases stay held for as long as it is on.
+	// Each instance can override it with its own dry_run.
+	DryRun bool `yaml:"dry_run" json:"dry_run"`
 	// Interval at which held candidates are re-checked.
 	TickInterval Duration `yaml:"tick_interval" json:"tick_interval"`
 }
@@ -61,6 +65,10 @@ type ArrInstance struct {
 	// Rules is the effective rule set (global rules with per-instance overrides applied).
 	Rules     Rules     `yaml:"-" json:"rules"`
 	RulesNode yaml.Node `yaml:"rules" json:"-"`
+
+	// DryRun is the effective setting (the instance's dry_run, else the global one).
+	DryRun         bool  `yaml:"-" json:"dry_run"`
+	DryRunOverride *bool `yaml:"dry_run" json:"-"`
 }
 
 type DownloadClient struct {
@@ -227,6 +235,10 @@ func Load(path string) (*Config, error) {
 			}
 			seen[inst.Name] = true
 			inst.URL = strings.TrimRight(inst.URL, "/")
+			inst.DryRun = cfg.DryRun
+			if inst.DryRunOverride != nil {
+				inst.DryRun = *inst.DryRunOverride
+			}
 			inst.Rules = cfg.Rules // start from the global rules...
 			if !inst.RulesNode.IsZero() {
 				// ...and decode the instance's overrides on top, field by field.
