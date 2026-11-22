@@ -146,6 +146,73 @@ func TestQBittorrent(t *testing.T) {
 	}
 }
 
+// TestQBittorrentLoginResponses covers the login replies of older and newer
+// qBittorrent releases: 200 "Ok."/"Fails." and 204 No Content/401.
+func TestQBittorrentLoginResponses(t *testing.T) {
+	cases := []struct {
+		name    string
+		reply   func(w http.ResponseWriter, ok bool)
+		pass    string
+		wantErr bool
+	}{
+		{"legacy ok", legacyLogin, "pw", false},
+		{"legacy fails", legacyLogin, "bad", true},
+		{"no content ok", modernLogin, "pw", false},
+		{"unauthorized", modernLogin, "bad", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v2/auth/login":
+					_ = r.ParseForm()
+					ok := r.Form.Get("password") == "pw"
+					if ok {
+						http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s", Path: "/"})
+					}
+					tc.reply(w, ok)
+				case "/api/v2/app/version":
+					if c, err := r.Cookie("SID"); err != nil || c.Value != "s" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = w.Write([]byte("v5.1.0"))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			c, err := New(config.DownloadClient{Name: "qb", Type: "qbittorrent", URL: srv.URL, Username: "u", Password: tc.pass, Category: "improvearr"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = c.Ping(context.Background())
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("ping: wantErr=%v, got %v", tc.wantErr, err)
+			}
+			if tc.wantErr && !strings.Contains(err.Error(), "login failed") {
+				t.Fatalf("expected login failure, got %v", err)
+			}
+		})
+	}
+}
+
+func legacyLogin(w http.ResponseWriter, ok bool) {
+	if ok {
+		_, _ = w.Write([]byte("Ok."))
+	} else {
+		_, _ = w.Write([]byte("Fails."))
+	}
+}
+
+func modernLogin(w http.ResponseWriter, ok bool) {
+	if ok {
+		w.WriteHeader(http.StatusNoContent)
+	} else {
+		w.WriteHeader(http.StatusUnauthorized)
+	}
+}
+
 func TestSABnzbd(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
