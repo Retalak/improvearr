@@ -103,11 +103,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type instStatus struct {
-		Name  string `json:"name"`
-		Kind  string `json:"kind"`
-		Mode  string `json:"mode,omitempty"`
-		OK    bool   `json:"ok"`
-		Error string `json:"error,omitempty"`
+		Name   string `json:"name"`
+		Kind   string `json:"kind"`
+		Mode   string `json:"mode,omitempty"`
+		DryRun bool   `json:"dryRun,omitempty"`
+		OK     bool   `json:"ok"`
+		Error  string `json:"error,omitempty"`
 	}
 	var insts, clients []instStatus
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -115,7 +116,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	for _, list := range [][]config.ArrInstance{s.cfg.Sonarr, s.cfg.Radarr} {
 		for _, ic := range list {
 			in, _ := s.eng.Instance(ic.Name)
-			st := instStatus{Name: ic.Name, Kind: string(in.Client.Kind), Mode: ic.Mode, OK: true}
+			st := instStatus{Name: ic.Name, Kind: string(in.Client.Kind), Mode: ic.Mode, DryRun: ic.DryRun, OK: true}
 			if err := in.Client.Ping(ctx); err != nil {
 				st.OK, st.Error = false, err.Error()
 			}

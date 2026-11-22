@@ -40,3 +40,19 @@ sonarr: [{name: s, url: http://s, api_key: k, usenet_client: nope}]`)); err == n
 		t.Fatal("unknown client name should fail")
 	}
 }
+
+func TestDryRunOverride(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yml")
+	_ = os.WriteFile(p, []byte(`dry_run: true
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, dry_run: false}
+`), 0o600)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Sonarr[0].DryRun || cfg.Sonarr[1].DryRun {
+		t.Fatalf("expected a=dry, b=live; got %v %v", cfg.Sonarr[0].DryRun, cfg.Sonarr[1].DryRun)
+	}
+}

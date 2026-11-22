@@ -34,7 +34,8 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 	now := e.now()
 
 	if !missing {
-		if rules.MaxHold > 0 && now.After(held[0].HoldUntil.Add(rules.MaxHold.D())) {
+		// In dry run nothing expires: releases are held for as long as it is on.
+		if !inst.Config.DryRun && rules.MaxHold > 0 && now.After(held[0].HoldUntil.Add(rules.MaxHold.D())) {
 			for _, c := range held {
 				_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
 			}
@@ -56,6 +57,10 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who)
 			}
 		}
+	}
+
+	if inst.Config.DryRun {
+		return e.dryRunMark(ctx, inst, held, missing)
 	}
 
 	for i := range held {
@@ -138,4 +143,34 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 	}
 	e.log.Info("release pushed", "instance", inst.Config.Name, "title", c.Title)
 	return true, nil
+}
+
+// dryRunMark records what would happen to a due group now that every gate has
+// passed, without doing it. The releases stay held.
+func (e *Engine) dryRunMark(ctx context.Context, inst *Instance, held []store.Candidate, missing bool) error {
+	action := "would download"
+	switch {
+	case missing || !inst.importMode():
+		action = "would push to " + inst.Config.Name
+	default:
+		if c := e.clientFor(inst, held[0].Protocol); c != nil {
+			action += " via " + c.Name()
+		} else {
+			action = "would fail: no download client configured for " + held[0].Protocol
+		}
+	}
+	for i := range held {
+		reason := "dry run: a better release would be chosen"
+		if i == 0 {
+			reason = "dry run: " + action
+		}
+		if held[i].Reason == reason {
+			continue
+		}
+		held[i].Reason = reason
+		if err := e.store.Save(ctx, &held[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

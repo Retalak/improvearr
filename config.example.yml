@@ -6,6 +6,11 @@ server:
   # username: admin                             # optional basic auth for the UI (recommended)
   # password: secret
 
+# Dry run: evaluate and hold releases as usual, but never download, push or
+# import anything. Held releases stay held while it is on, and the UI shows what
+# would have happened. Instances can override it with their own dry_run.
+dry_run: true
+
 database: improvearr.db
 tick_interval: 30s            # how often holds, downloads and imports are checked
 
@@ -39,6 +44,7 @@ sonarr:
     url: http://sonarr:8989
     api_key: "<sonarr api key>"
     # mode: import            # import (default) | push
+    # dry_run: false          # override the global dry_run for this instance
     # import_mode: auto       # auto (torrent: copy/hardlink, usenet: move) | copy | move
     # torrent_client: qbittorrent   # default: first client of that kind
     # usenet_client: sabnzbd
