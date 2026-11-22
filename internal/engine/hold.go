@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/download"
 	"github.com/Retalak/improvearr/internal/store"
@@ -20,6 +21,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		for _, c := range held {
 			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, "instance no longer configured")
 		}
+		e.act.Errorf("", "%d queued release(s) for %s failed: instance no longer configured", len(held), held[0].Instance)
 		return nil
 	}
 	if busy, err := e.store.GroupBusy(ctx, group); err != nil {
@@ -39,6 +41,8 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 			for _, c := range held {
 				_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
 			}
+			e.act.Printf(activity.Info, "%s expired with %d other queued release(s): held longer than max_hold",
+				describe(&held[0]), len(held)-1)
 			return nil
 		}
 		// In import mode only the download is gated here; schedule/playback for the
@@ -84,10 +88,12 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 		ev, err := e.evaluate(ctx, inst, c.Title)
 		if err != nil {
 			c.Status, c.Reason = store.StatusFailed, err.Error()
+			e.act.Errorf("", "%s: re-checking before grab failed: %v", describe(c), err)
 			return false, e.store.Save(ctx, c)
 		}
 		if !ev.ok {
 			c.Status, c.Reason = store.StatusRejected, "no longer an upgrade: "+ev.reason
+			e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
 			return false, e.store.Save(ctx, c)
 		}
 	}
@@ -98,11 +104,13 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 	client := e.clientFor(inst, c.Protocol)
 	if client == nil {
 		c.Status, c.Reason = store.StatusFailed, "no download client configured for "+c.Protocol
+		e.act.Errorf("", "%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
 	if err != nil {
 		c.Status, c.Reason = store.StatusFailed, "sending to "+client.Name()+": "+err.Error()
+		e.act.Errorf("", "%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	c.Status, c.Reason = store.StatusDownloading, "downloading via "+client.Name()
@@ -111,6 +119,7 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 		return true, err
 	}
 	e.log.Info("download started", "instance", inst.Config.Name, "title", c.Title, "client", client.Name())
+	e.act.Printf(activity.Active, "%s download started via %s%s", describe(c), client.Name(), manualTag(c))
 	return true, e.store.SupersedeGroup(ctx, c.GroupKey, c.ID)
 }
 
@@ -123,10 +132,12 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 	})
 	if err != nil {
 		c.Status, c.Reason = store.StatusFailed, err.Error()
+		e.act.Errorf("", "%s: push failed: %v", describe(c), err)
 		return false, e.store.Save(ctx, c)
 	}
 	if !res.Approved {
 		c.Status, c.Reason = store.StatusRejected, inst.Config.Name+" rejected: "+strings.Join(res.Rejections, "; ")
+		e.act.Printf(activity.Info, "%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	c.Status, c.Reason = store.StatusPushed, "pushed to "+inst.Config.Name
@@ -142,6 +153,11 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 		}
 	}
 	e.log.Info("release pushed", "instance", inst.Config.Name, "title", c.Title)
+	if missing {
+		e.act.Printf(activity.Info, "%s pushed to %s (missing item, passthrough)", describe(c), inst.Config.Name)
+	} else {
+		e.act.Printf(activity.Upgraded, "%s pushed to %s%s", describe(c), inst.Config.Name, manualTag(c))
+	}
 	return true, nil
 }
 
@@ -167,10 +183,20 @@ func (e *Engine) dryRunMark(ctx context.Context, inst *Instance, held []store.Ca
 		if held[i].Reason == reason {
 			continue
 		}
+		if i == 0 { // once per change, not every tick
+			e.act.Printf(activity.Info, "%s %s", describe(&held[i]), reason)
+		}
 		held[i].Reason = reason
 		if err := e.store.Save(ctx, &held[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func manualTag(c *store.Candidate) string {
+	if c.Manual {
+		return " (manual)"
+	}
+	return ""
 }

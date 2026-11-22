@@ -31,6 +31,16 @@ type Config struct {
 	DryRun bool `yaml:"dry_run" json:"dry_run"`
 	// Interval at which held candidates are re-checked.
 	TickInterval Duration `yaml:"tick_interval" json:"tick_interval"`
+	// ActivityLog is the timestamped log of queue, download, import, poll and
+	// error events shown on the Logs page.
+	ActivityLog ActivityLog `yaml:"activity_log" json:"activity_log"`
+}
+
+type ActivityLog struct {
+	// File is the log file's path. It is rotated daily to <name>.YYYY-MM-DD.log.
+	File string `yaml:"file" json:"file"`
+	// RetainDays is how many rotated daily files are kept (0 = keep all).
+	RetainDays int `yaml:"retain_days" json:"retain_days"`
 }
 
 type Server struct {
@@ -185,6 +195,7 @@ func Load(path string) (*Config, error) {
 		Server:       Server{Listen: ":7979"},
 		Database:     "improvearr.db",
 		TickInterval: Duration(30 * time.Second),
+		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
 		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"},
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour)},
 	}

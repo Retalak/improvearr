@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Candidate, type Service, type Status, type StatusResponse } from './api'
+import Logs from './Logs'
 
-type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'config'
+type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'config'
 
 const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
   { id: 'queue', label: 'Queue', statuses: ['held'], hint: 'Qualifying upgrades waiting for their delay or schedule.' },
@@ -19,6 +20,11 @@ const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
     hint: 'Releases that did not qualify, failed, or expired.',
   },
   { id: 'all', label: 'All releases', hint: 'Every release improvearr has seen.' },
+  {
+    id: 'logs',
+    label: 'Logs',
+    hint: 'Live activity log: queued releases, downloads, imports, upgrades, Prowlarr polls and errors.',
+  },
   { id: 'config', label: 'Config', hint: 'Effective configuration (secrets hidden).' },
 ]
 
@@ -82,7 +88,7 @@ export default function App() {
       setError(undefined)
       setStatus(await api.status())
       if (tab === 'config') setConfig(await api.config())
-      else setRows(await api.candidates(tabs.find((t) => t.id === tab)?.statuses))
+      else if (tab !== 'logs') setRows(await api.candidates(tabs.find((t) => t.id === tab)?.statuses))
     } catch (e) {
       setError((e as Error).message)
     }
@@ -143,7 +149,9 @@ export default function App() {
         )}
         <p className="hint">{current.hint}</p>
         {error && <div className="error">{error}</div>}
-        {tab === 'config' ? (
+        {tab === 'logs' ? (
+          <Logs />
+        ) : tab === 'config' ? (
           <pre className="config">{JSON.stringify(config, null, 2)}</pre>
         ) : rows.length === 0 ? (
           <p className="empty">Nothing here yet.</p>

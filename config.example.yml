@@ -14,6 +14,13 @@ dry_run: true
 database: improvearr.db
 tick_interval: 30s            # how often holds, downloads and imports are checked
 
+# Activity log shown on the Logs page: queued releases, downloads, imports,
+# upgrades, Prowlarr polls and errors (rejected releases are left out). Each
+# line is timestamped; the file is rotated daily to improvearr.YYYY-MM-DD.log.
+activity_log:
+  file: improvearr.log
+  retain_days: 14             # rotated files to keep (0 = keep all)
+
 # Download clients used in import mode. The category must NOT be one that
 # Sonarr/Radarr watch: they should never see these downloads until improvearr
 # triggers the manual import. Its save path must be visible to Sonarr/Radarr.

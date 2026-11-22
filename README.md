@@ -102,6 +102,26 @@ Open http://localhost:7979. The UI has these tabs:
 - **Queue:** held releases and when each is due, with *Grab now* and *Reject* buttons.
 - **Active:** downloads and pending imports, with progress and why they are waiting, plus an *Import now* button that skips the schedule and playback check.
 - **Upgraded**, **Rejected** and **All releases:** history.
+- **Logs:** the activity log, updated live. You can filter it by category or text.
+
+### Activity log
+
+improvearr writes a timestamped activity log (`activity_log.file`, default `improvearr.log` next to the database). One line per event:
+
+```
+2026-11-22 21:39:07 [QUEUED]   sonarr: Show S01E02 — Show.S01E02.1080p.WEB-DL (from autobrr; …; due 2026-11-22 22:39)
+2026-11-22 22:39:10 [ACTIVE]   sonarr: Show S01E02 — Show.S01E02.1080p.WEB-DL download started via qbittorrent
+2026-11-22 23:02:41 [UPGRADED] sonarr: Show S01E02 — Show.S01E02.1080p.WEB-DL imported into sonarr (1 of 1 items replaced) (was WEBDL-720p (0))
+2026-11-22 23:05:00 [RSS]      polled Prowlarr: 100 releases, 12 new, 1 queued
+2026-11-22 23:06:12 [ERROR]    qbittorrent: checking download: connection refused
+```
+
+The categories are `QUEUED`, `ACTIVE` (download started or finished, import started), `UPGRADED`, `RSS` (one line per Prowlarr poll), `ERROR` and `INFO` (start-up, manual rejects, expiries, dry-run decisions). To keep the file small:
+- releases that are evaluated and rejected aren't logged (that's most of what Prowlarr and autobrr send; they're under *Rejected* in the UI);
+- "waiting" states (schedule, playback) aren't logged on every tick;
+- an error that repeats, such as a download client or *arr being down, is logged at most every 15 minutes, with a count of how many times it was repeated.
+
+The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (default 14) of these are kept. The API serves it at `GET /api/v1/logs?lines=N` and as a server-sent event stream at `GET /api/v1/logs/stream`. If you run a reverse proxy, turn off response buffering for the stream; improvearr already sends `X-Accel-Buffering: no` for nginx.
 
 Docker: `docker compose -f docker-compose.example.yml up -d --build` (the config goes in `./config/config.yml`).
 

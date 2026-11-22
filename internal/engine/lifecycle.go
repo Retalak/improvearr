@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/download"
 	"github.com/Retalak/improvearr/internal/store"
@@ -58,8 +59,10 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	item, err := client.Status(ctx, c.DownloadID)
 	if err != nil {
 		c.Reason = "download client error: " + err.Error()
+		e.act.Errorf("client:"+client.Name(), "%s: checking download: %v", client.Name(), err)
 		return e.store.Save(ctx, c)
 	}
+	e.act.Resolved("client:" + client.Name())
 	switch {
 	case item == nil:
 		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
@@ -69,6 +72,7 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 		c.Status, c.Progress, c.StageAt = store.StatusDownloaded, 1, e.now()
 		c.DownloadPath = client.MapPath(item.ContentPath, inst.Config.Name)
 		c.Reason = "downloaded; waiting to import"
+		e.act.Printf(activity.Active, "%s download finished", describe(c))
 		return e.store.Save(ctx, c)
 	}
 	c.Progress = item.Progress
@@ -111,10 +115,11 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	ac := inst.Client
 	preview, err := ac.ManualImportPreview(ctx, c.DownloadPath)
 	if err != nil {
+		e.act.Errorf(fmt.Sprintf("preview:%d", c.ID), "%s: %s could not read the download: %v", describe(c), inst.Config.Name, err)
 		return wait(inst.Config.Name + " could not read the download: " + err.Error())
 	}
 	if len(preview) == 0 {
-		if e.now().Sub(c.StageAt) > noFilesGrace {
+		if e.now().Sub(c.StageAt) > noFilesGrace { // fail logs it
 			return e.fail(ctx, inst, c, fmt.Sprintf("%s found no importable files at %s (check path_mappings)",
 				inst.Config.Name, c.DownloadPath), false)
 		}
@@ -204,20 +209,26 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	}
 
 	if inst.Config.DryRun && !force {
+		reason := fmt.Sprintf("dry run: would import %d file(s) into %s (use Import now to import it)",
+			len(plan.Files), inst.Config.Name)
 		if len(plan.Files) == 0 {
-			return wait("dry run: would reject: nothing to import: " + strings.Join(plan.Skipped, "; "))
+			reason = "dry run: would reject: nothing to import: " + strings.Join(plan.Skipped, "; ")
 		}
-		return wait(fmt.Sprintf("dry run: would import %d file(s) into %s (use Import now to import it)",
-			len(plan.Files), inst.Config.Name))
+		if c.Reason != reason { // once per change, not every tick
+			e.act.Printf(activity.Info, "%s %s", describe(c), reason)
+		}
+		return wait(reason)
 	}
 	if len(plan.Files) == 0 {
 		e.removeDownload(ctx, c, true)
 		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
+		e.act.Printf(activity.Info, "%s not imported: %s", describe(c), c.Reason)
 		return e.store.Save(ctx, c)
 	}
 
 	cmdID, err := ac.ManualImport(ctx, plan.Files, e.importMode(inst, c))
 	if err != nil {
+		e.act.Errorf(fmt.Sprintf("import:%d", c.ID), "%s: starting import: %v", describe(c), err)
 		return wait("starting import: " + err.Error())
 	}
 	raw, _ := json.Marshal(plan)
@@ -227,6 +238,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		c.Reason += fmt.Sprintf(" (skipped %d)", len(plan.Skipped))
 	}
 	e.log.Info("import started", "instance", inst.Config.Name, "title", c.Title, "files", len(plan.Files))
+	e.act.Printf(activity.Active, "%s %s%s", describe(c), c.Reason, manualTag(c))
 	return e.store.Save(ctx, c)
 }
 
@@ -245,6 +257,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 	status, msg, err := inst.Client.CommandStatus(ctx, c.CommandID)
 	if err != nil {
 		c.Reason = "checking import: " + err.Error()
+		e.act.Errorf("arr:"+inst.Config.Name, "%s: checking import: %v", inst.Config.Name, err)
 		return e.store.Save(ctx, c)
 	}
 	switch status {
@@ -266,6 +279,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 	after, err := inst.Client.CurrentFiles(ctx, ids)
 	if err != nil {
 		c.Reason = "verifying import: " + err.Error()
+		e.act.Errorf("arr:"+inst.Config.Name, "%s: verifying import: %v", inst.Config.Name, err)
 		return e.store.Save(ctx, c)
 	}
 	imported := map[int]bool{}
@@ -290,6 +304,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 	c.Reason = fmt.Sprintf("imported into %s (%d of %d items replaced)", inst.Config.Name, len(imported), len(ids))
 	e.cleanupAfterImport(ctx, inst, c)
 	e.log.Info("import finished", "instance", inst.Config.Name, "title", c.Title, "items", len(imported))
+	e.act.Printf(activity.Upgraded, "%s %s (was %s)", describe(c), c.Reason, orDash(c.CurrentLabel))
 	return e.store.Save(ctx, c)
 }
 
@@ -315,6 +330,7 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 	}
 	c.Status, c.Reason = store.StatusFailed, reason
 	e.log.Warn("release failed", "instance", inst.Config.Name, "title", c.Title, "reason", reason)
+	e.act.Errorf("", "%s failed: %s", describe(c), reason)
 	return e.store.Save(ctx, c)
 }
 
@@ -329,6 +345,7 @@ func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteD
 	}
 	if err := client.Remove(ctx, c.DownloadID, deleteData); err != nil {
 		e.log.Warn("removing download", "client", client.Name(), "title", c.Title, "err", err)
+		e.act.Errorf("", "%s: removing download from %s: %v", describe(c), client.Name(), err)
 	}
 }
 
@@ -337,4 +354,11 @@ func mediaNoun(k arr.Kind) string {
 		return "movie"
 	}
 	return "series"
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
 }
