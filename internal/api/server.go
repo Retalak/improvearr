@@ -206,7 +206,7 @@ func (s *Server) submitTo(ctx context.Context, instance, kind string, rel engine
 		if err != nil {
 			if !errors.Is(err, store.ErrDuplicate) {
 				errs = append(errs, err)
-				s.act.Errorf("submit:"+n, "%s: release from %s could not be evaluated: %v", n, rel.Source, err)
+				s.act.Errorf("%s: release from %s could not be evaluated: %v", n, rel.Source, err)
 			}
 			continue
 		}
@@ -296,7 +296,7 @@ func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrDuplicate):
 		out.Rejected, out.Rejections = true, []string{"already seen by improvearr"}
 	case err != nil:
-		s.act.Errorf("submit:"+inst, "%s: release from autobrr could not be evaluated: %v", inst, err)
+		s.act.Errorf("%s: release from autobrr could not be evaluated: %v", inst, err)
 		writeErr(w, 400, err)
 		return
 	case c.Status == store.StatusRejected:

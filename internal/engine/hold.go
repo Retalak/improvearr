@@ -21,7 +21,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		for _, c := range held {
 			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, "instance no longer configured")
 		}
-		e.act.Errorf("", "%d queued release(s) for %s failed: instance no longer configured", len(held), held[0].Instance)
+		e.act.Errorf("%d queued release(s) for %s failed: instance no longer configured", len(held), held[0].Instance)
 		return nil
 	}
 	if busy, err := e.store.GroupBusy(ctx, group); err != nil {
@@ -88,7 +88,7 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 		ev, err := e.evaluate(ctx, inst, c.Title)
 		if err != nil {
 			c.Status, c.Reason = store.StatusFailed, err.Error()
-			e.act.Errorf("", "%s: re-checking before grab failed: %v", describe(c), err)
+			e.act.Errorf("%s: re-checking before grab failed: %v", describe(c), err)
 			return false, e.store.Save(ctx, c)
 		}
 		if !ev.ok {
@@ -104,13 +104,13 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 	client := e.clientFor(inst, c.Protocol)
 	if client == nil {
 		c.Status, c.Reason = store.StatusFailed, "no download client configured for "+c.Protocol
-		e.act.Errorf("", "%s: %s", describe(c), c.Reason)
+		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
 	if err != nil {
 		c.Status, c.Reason = store.StatusFailed, "sending to "+client.Name()+": "+err.Error()
-		e.act.Errorf("", "%s: %s", describe(c), c.Reason)
+		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	c.Status, c.Reason = store.StatusDownloading, "downloading via "+client.Name()
@@ -132,7 +132,7 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 	})
 	if err != nil {
 		c.Status, c.Reason = store.StatusFailed, err.Error()
-		e.act.Errorf("", "%s: push failed: %v", describe(c), err)
+		e.act.Errorf("%s: push failed: %v", describe(c), err)
 		return false, e.store.Save(ctx, c)
 	}
 	if !res.Approved {
