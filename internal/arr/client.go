@@ -1,0 +1,362 @@
+// Package arr is a minimal client for the Sonarr and Radarr v3 APIs, normalising
+// the two apps behind one interface.
+package arr
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+)
+
+type Kind string
+
+const (
+	Sonarr Kind = "sonarr"
+	Radarr Kind = "radarr"
+)
+
+type Client struct {
+	Name string
+	Kind Kind
+	base string
+	key  string
+	http *http.Client
+
+	mu       sync.Mutex
+	profiles map[int]cachedProfile
+}
+
+type cachedProfile struct {
+	p  *QualityProfile
+	at time.Time
+}
+
+func New(name string, kind Kind, baseURL, apiKey string) *Client {
+	return &Client{
+		Name: name, Kind: kind, base: baseURL, key: apiKey,
+		http:     &http.Client{Timeout: 30 * time.Second},
+		profiles: map[int]cachedProfile{},
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, body, out any) error {
+	u := c.base + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Api-Key", c.key)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("%s %s %s: %s: %s", c.Kind, method, path, resp.Status, truncate(string(data), 300))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+// ---- shared resource types ----
+
+type Quality struct {
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Source     string `json:"source,omitempty"`
+	Resolution int    `json:"resolution,omitempty"`
+}
+
+type Revision struct {
+	Version  int  `json:"version"`
+	Real     int  `json:"real"`
+	IsRepack bool `json:"isRepack"`
+}
+
+type QualityModel struct {
+	Quality  Quality  `json:"quality"`
+	Revision Revision `json:"revision"`
+}
+
+type CustomFormat struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type ProfileItem struct {
+	ID      int           `json:"id"`
+	Name    string        `json:"name"`
+	Quality *Quality      `json:"quality"`
+	Items   []ProfileItem `json:"items"`
+	Allowed bool          `json:"allowed"`
+}
+
+type FormatItem struct {
+	Format int    `json:"format"`
+	Name   string `json:"name"`
+	Score  int    `json:"score"`
+}
+
+type QualityProfile struct {
+	ID                    int           `json:"id"`
+	Name                  string        `json:"name"`
+	UpgradeAllowed        bool          `json:"upgradeAllowed"`
+	Cutoff                int           `json:"cutoff"`
+	Items                 []ProfileItem `json:"items"`
+	MinFormatScore        int           `json:"minFormatScore"`
+	CutoffFormatScore     int           `json:"cutoffFormatScore"`
+	MinUpgradeFormatScore int           `json:"minUpgradeFormatScore"`
+	FormatItems           []FormatItem  `json:"formatItems"`
+}
+
+// MediaRef identifies the series or movie a release belongs to.
+type MediaRef struct {
+	ID               int    `json:"id"`
+	Title            string `json:"title"`
+	Year             int    `json:"year"`
+	TvdbID           int    `json:"tvdbId,omitempty"`
+	TmdbID           int    `json:"tmdbId,omitempty"`
+	ImdbID           string `json:"imdbId,omitempty"`
+	QualityProfileID int    `json:"qualityProfileId"`
+}
+
+// MediaItem is a single episode (Sonarr) or the movie itself (Radarr).
+type MediaItem struct {
+	ID      int    `json:"id"`
+	Season  int    `json:"season,omitempty"`
+	Episode int    `json:"episode,omitempty"`
+	Title   string `json:"title,omitempty"`
+	HasFile bool   `json:"hasFile"`
+	FileID  int    `json:"fileId,omitempty"`
+}
+
+type MediaFile struct {
+	ID                int            `json:"id"`
+	Quality           QualityModel   `json:"quality"`
+	CustomFormats     []CustomFormat `json:"customFormats"`
+	CustomFormatScore int            `json:"customFormatScore"`
+	Size              int64          `json:"size"`
+	RelativePath      string         `json:"relativePath"`
+}
+
+// ParsedRelease is the *arr's interpretation of a release title.
+type ParsedRelease struct {
+	Title             string         `json:"title"`
+	Quality           QualityModel   `json:"quality"`
+	CustomFormats     []CustomFormat `json:"customFormats"`
+	CustomFormatScore int            `json:"customFormatScore"`
+	ReleaseGroup      string         `json:"releaseGroup"`
+	Media             *MediaRef      `json:"media"`
+	Items             []MediaItem    `json:"items"`
+}
+
+// ---- API calls ----
+
+// Parse asks the *arr to parse a release title, returning the matched media,
+// detected quality and the custom formats/score it would assign.
+//
+// Note: custom formats evaluated by /parse only see the title, so formats that
+// depend on size or indexer flags are not reflected (the *arr re-checks on push).
+func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error) {
+	q := url.Values{"title": {title}}
+	out := &ParsedRelease{Title: title}
+	switch c.Kind {
+	case Sonarr:
+		var r struct {
+			Info *struct {
+				Quality      QualityModel `json:"quality"`
+				ReleaseGroup string       `json:"releaseGroup"`
+			} `json:"parsedEpisodeInfo"`
+			Series   *MediaRef `json:"series"`
+			Episodes []struct {
+				ID            int    `json:"id"`
+				SeasonNumber  int    `json:"seasonNumber"`
+				EpisodeNumber int    `json:"episodeNumber"`
+				Title         string `json:"title"`
+				HasFile       bool   `json:"hasFile"`
+				EpisodeFileID int    `json:"episodeFileId"`
+			} `json:"episodes"`
+			CustomFormats     []CustomFormat `json:"customFormats"`
+			CustomFormatScore int            `json:"customFormatScore"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/v3/parse", q, nil, &r); err != nil {
+			return nil, err
+		}
+		if r.Info != nil {
+			out.Quality, out.ReleaseGroup = r.Info.Quality, r.Info.ReleaseGroup
+		}
+		out.Media, out.CustomFormats, out.CustomFormatScore = r.Series, r.CustomFormats, r.CustomFormatScore
+		for _, e := range r.Episodes {
+			out.Items = append(out.Items, MediaItem{
+				ID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, Title: e.Title,
+				HasFile: e.HasFile, FileID: e.EpisodeFileID,
+			})
+		}
+	case Radarr:
+		var r struct {
+			Info *struct {
+				Quality      QualityModel `json:"quality"`
+				ReleaseGroup string       `json:"releaseGroup"`
+			} `json:"parsedMovieInfo"`
+			Movie *struct {
+				MediaRef
+				HasFile bool `json:"hasFile"`
+			} `json:"movie"`
+			CustomFormats     []CustomFormat `json:"customFormats"`
+			CustomFormatScore int            `json:"customFormatScore"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/v3/parse", q, nil, &r); err != nil {
+			return nil, err
+		}
+		if r.Info != nil {
+			out.Quality, out.ReleaseGroup = r.Info.Quality, r.Info.ReleaseGroup
+		}
+		out.CustomFormats, out.CustomFormatScore = r.CustomFormats, r.CustomFormatScore
+		if r.Movie != nil {
+			m := r.Movie.MediaRef
+			out.Media = &m
+			out.Items = []MediaItem{{ID: m.ID, Title: m.Title, HasFile: r.Movie.HasFile}}
+		}
+	}
+	return out, nil
+}
+
+// File returns the existing file for an item, or nil if it has none.
+func (c *Client) File(ctx context.Context, item MediaItem) (*MediaFile, error) {
+	if !item.HasFile {
+		return nil, nil
+	}
+	switch c.Kind {
+	case Sonarr:
+		var f MediaFile
+		if err := c.do(ctx, http.MethodGet, "/api/v3/episodefile/"+strconv.Itoa(item.FileID), nil, nil, &f); err != nil {
+			return nil, err
+		}
+		return &f, nil
+	default:
+		var files []MediaFile
+		q := url.Values{"movieId": {strconv.Itoa(item.ID)}}
+		if err := c.do(ctx, http.MethodGet, "/api/v3/moviefile", q, nil, &files); err != nil {
+			return nil, err
+		}
+		if len(files) == 0 {
+			return nil, nil
+		}
+		return &files[0], nil
+	}
+}
+
+// QualityProfile fetches (and briefly caches) a quality profile.
+func (c *Client) QualityProfile(ctx context.Context, id int) (*QualityProfile, error) {
+	c.mu.Lock()
+	if cp, ok := c.profiles[id]; ok && time.Since(cp.at) < 5*time.Minute {
+		c.mu.Unlock()
+		return cp.p, nil
+	}
+	c.mu.Unlock()
+	var p QualityProfile
+	if err := c.do(ctx, http.MethodGet, "/api/v3/qualityprofile/"+strconv.Itoa(id), nil, nil, &p); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.profiles[id] = cachedProfile{p: &p, at: time.Now()}
+	c.mu.Unlock()
+	return &p, nil
+}
+
+type PushRelease struct {
+	Title            string    `json:"title"`
+	DownloadURL      string    `json:"downloadUrl,omitempty"`
+	MagnetURL        string    `json:"magnetUrl,omitempty"`
+	Protocol         string    `json:"protocol"`
+	Indexer          string    `json:"indexer,omitempty"`
+	PublishDate      time.Time `json:"publishDate"`
+	Size             int64     `json:"size,omitempty"`
+	DownloadClientID int       `json:"downloadClientId,omitempty"`
+}
+
+type PushResult struct {
+	Approved   bool
+	Rejections []string
+}
+
+// Push hands a release to the *arr's /release/push endpoint. The *arr runs its
+// own decision engine again and grabs the release if it approves.
+func (c *Client) Push(ctx context.Context, r PushRelease) (*PushResult, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, http.MethodPost, "/api/v3/release/push", nil, r, &raw); err != nil {
+		return nil, err
+	}
+	type item struct {
+		Approved   bool              `json:"approved"`
+		Rejections []json.RawMessage `json:"rejections"`
+	}
+	var items []item
+	if len(raw) > 0 && raw[0] == '[' {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+	} else {
+		var one item
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return nil, err
+		}
+		items = []item{one}
+	}
+	res := &PushResult{}
+	for _, it := range items {
+		res.Approved = res.Approved || it.Approved
+		for _, rj := range it.Rejections {
+			var s string
+			if json.Unmarshal(rj, &s) != nil {
+				var o struct {
+					Reason string `json:"reason"`
+				}
+				_ = json.Unmarshal(rj, &o)
+				s = o.Reason
+			}
+			res.Rejections = append(res.Rejections, s)
+		}
+	}
+	return res, nil
+}
+
+// Ping checks connectivity.
+func (c *Client) Ping(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/api/v3/system/status", nil, nil, nil)
+}

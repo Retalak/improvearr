@@ -1,0 +1,10 @@
+/improvearr
+/bin/
+*.db
+*.db-*
+config.yml
+web/node_modules/
+web/.env.local
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+*.tsbuildinfo

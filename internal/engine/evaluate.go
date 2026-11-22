@@ -1,0 +1,75 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/Retalak/improvearr/internal/arr"
+)
+
+// Verdict is the outcome of comparing a release against an existing file.
+type Verdict struct {
+	Upgrade bool
+	Reason  string
+}
+
+// EvaluateUpgrade mirrors the Sonarr/Radarr upgrade rules (quality ranking,
+// cutoff, revisions, custom format scores) and adds improvearr's extra
+// minFormatScoreGain. It is a pure function so it can be unit tested.
+func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.ParsedRelease, minFormatScoreGain int) Verdict {
+	no := func(f string, a ...any) Verdict { return Verdict{Reason: fmt.Sprintf(f, a...)} }
+
+	if !p.UpgradeAllowed {
+		return no("profile %q does not allow upgrades", p.Name)
+	}
+	newRank := p.RankOf(rel.Quality.Quality.ID)
+	if !newRank.Known || !newRank.Allowed {
+		return no("quality %s is not wanted by profile %q", rel.Quality.Quality.Name, p.Name)
+	}
+	if rel.CustomFormatScore < p.MinFormatScore {
+		return no("custom format score %d is below the profile minimum %d", rel.CustomFormatScore, p.MinFormatScore)
+	}
+
+	curRank := p.RankOf(current.Quality.Quality.ID)
+	cutoff := p.CutoffIndex()
+	qualityCutoffMet := curRank.Known && curRank.Index >= cutoff
+	if qualityCutoffMet && current.CustomFormatScore >= p.CutoffFormatScore {
+		return no("existing file already meets the cutoff (%s, score %d)",
+			current.Quality.Quality.Name, current.CustomFormatScore)
+	}
+
+	switch {
+	case newRank.Index < curRank.Index:
+		return no("quality %s is worse than existing %s", rel.Quality.Quality.Name, current.Quality.Quality.Name)
+
+	case newRank.Index > curRank.Index:
+		if qualityCutoffMet {
+			// Quality cutoff is met; only custom format score can still improve.
+			break
+		}
+		if rel.CustomFormatScore < current.CustomFormatScore {
+			// The *arrs accept better quality regardless of score; we do too, but
+			// say so to make the decision visible in the UI.
+			return Verdict{Upgrade: true, Reason: fmt.Sprintf("better quality %s > %s (score drops %d → %d)",
+				rel.Quality.Quality.Name, current.Quality.Quality.Name, current.CustomFormatScore, rel.CustomFormatScore)}
+		}
+		return Verdict{Upgrade: true, Reason: fmt.Sprintf("better quality %s > %s",
+			rel.Quality.Quality.Name, current.Quality.Quality.Name)}
+
+	default: // same rank
+		if rel.Quality.Revision.Version > current.Quality.Revision.Version ||
+			rel.Quality.Revision.Real > current.Quality.Revision.Real {
+			return Verdict{Upgrade: true, Reason: "proper/repack of the same quality"}
+		}
+		if rel.Quality.Revision.Version < current.Quality.Revision.Version {
+			return no("older revision than the existing file")
+		}
+	}
+
+	minGain := max(p.MinUpgradeFormatScore, 1, minFormatScoreGain)
+	gain := rel.CustomFormatScore - current.CustomFormatScore
+	if gain >= minGain {
+		return Verdict{Upgrade: true, Reason: fmt.Sprintf("custom format score %d → %d (+%d)",
+			current.CustomFormatScore, rel.CustomFormatScore, gain)}
+	}
+	return no("custom format score gain %+d is below the required %d", gain, minGain)
+}
