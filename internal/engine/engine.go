@@ -297,6 +297,10 @@ func (e *Engine) Tick(ctx context.Context) {
 // Force moves one candidate on immediately, bypassing delay, schedule and
 // playback gates: a held release is grabbed, a downloaded one is imported.
 // Upgrade checks still apply, and in push mode the *arr makes the final call.
+//
+// Forcing works in dry run too: it is the way to test one release for real.
+// Only the forced step runs; a manually grabbed release still stops before
+// importing until "Import now" is used.
 func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) {
 	c, err := e.store.Get(ctx, id)
 	if err != nil {
@@ -306,18 +310,17 @@ func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) 
 	if !ok {
 		return nil, fmt.Errorf("unknown instance %q", c.Instance)
 	}
-	if inst.Config.DryRun {
-		return nil, fmt.Errorf("dry run is enabled for %s; nothing can be grabbed or imported", inst.Config.Name)
-	}
 	switch c.Status {
 	case store.StatusHeld:
 		if busy, err := e.store.GroupBusy(ctx, c.GroupKey); err != nil || busy {
 			return nil, errors.Join(err, errors.New("another release for this item is already in flight"))
 		}
+		c.Manual = true // saved by grab
 		if _, err := e.grab(ctx, inst, c, strings.HasPrefix(c.GroupKey, "missing:")); err != nil {
 			return nil, err
 		}
 	case store.StatusDownloaded:
+		c.Manual = true // saved by startImport
 		if err := e.advance(ctx, c, true); err != nil {
 			return nil, err
 		}

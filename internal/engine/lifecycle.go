@@ -203,11 +203,12 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		}
 	}
 
-	if inst.Config.DryRun {
+	if inst.Config.DryRun && !force {
 		if len(plan.Files) == 0 {
 			return wait("dry run: would reject: nothing to import: " + strings.Join(plan.Skipped, "; "))
 		}
-		return wait(fmt.Sprintf("dry run: would import %d file(s) into %s", len(plan.Files), inst.Config.Name))
+		return wait(fmt.Sprintf("dry run: would import %d file(s) into %s (use Import now to import it)",
+			len(plan.Files), inst.Config.Name))
 	}
 	if len(plan.Files) == 0 {
 		e.removeDownload(ctx, c, true)
@@ -322,7 +323,7 @@ func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteD
 	if client == nil || c.DownloadID == "" {
 		return
 	}
-	if inst, ok := e.instances[c.Instance]; ok && inst.Config.DryRun {
+	if inst, ok := e.instances[c.Instance]; ok && inst.Config.DryRun && !c.Manual {
 		e.log.Info("dry run: would remove download", "client", client.Name(), "title", c.Title, "delete_data", deleteData)
 		return
 	}
