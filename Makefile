@@ -6,7 +6,6 @@ all: ui build
 
 ui:
 	cd web && npm ci && npm run build
-	touch internal/web/dist/.gitkeep
 
 build:
 	CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=$(VERSION)" -o bin/improvearr ./cmd/improvearr
