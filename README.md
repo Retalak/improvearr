@@ -15,7 +15,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 Every rule can be set globally and overridden per Sonarr/Radarr instance.
 
 > [!NOTE]
-> **AI-generated code.** Much of improvearr's code was written with an AI coding assistant (Claude Code). It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
+> **AI-generated code.** Much of improvearr's code was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
 
 ## How it works (import mode, the default)
 
