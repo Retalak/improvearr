@@ -6,7 +6,7 @@ declare global {
 
 // The Go server injects the API key into index.html. In `npm run dev`, set
 // VITE_API_KEY in web/.env.local instead.
-const apiKey = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
+export const apiKey = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
 
 export type Status =
   | 'held'
@@ -43,6 +43,14 @@ export interface Candidate {
   progress: number
   stageAt: string
   manual: boolean
+}
+
+export type LogCategory = 'QUEUED' | 'ACTIVE' | 'UPGRADED' | 'RSS' | 'ERROR' | 'INFO'
+
+export interface LogEntry {
+  time: string
+  category: LogCategory
+  message: string
 }
 
 export interface StatusResponse {

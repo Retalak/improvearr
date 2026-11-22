@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/api"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
@@ -45,6 +46,11 @@ func run(cfgPath string, log *slog.Logger) error {
 		return err
 	}
 	defer st.Close()
+	act, err := activity.Open(activity.Options{Path: cfg.ActivityLog.File, RetainDays: cfg.ActivityLog.RetainDays})
+	if err != nil {
+		return err
+	}
+	defer act.Close()
 
 	var insts []*engine.Instance
 	for _, ic := range cfg.Sonarr {
@@ -66,20 +72,23 @@ func run(cfgPath string, log *slog.Logger) error {
 		clients = append(clients, c)
 	}
 	eng := engine.New(st, insts, clients, tr, log)
+	eng.SetActivity(act)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	go eng.Run(ctx, cfg.TickInterval.D())
 	if cfg.Prowlarr != nil {
-		go sources.NewProwlarr(*cfg.Prowlarr, eng, log).Run(ctx)
+		go sources.NewProwlarr(*cfg.Prowlarr, eng, log, act).Run(ctx)
 	}
 
+	apiSrv := api.New(cfg, eng, st, act, web.FS(), log, version)
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           api.New(cfg, eng, st, web.FS(), log, version).Handler(),
+		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	srv.RegisterOnShutdown(apiSrv.Close)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -91,6 +100,13 @@ func run(cfgPath string, log *slog.Logger) error {
 	}
 	log.Info("improvearr started", "listen", cfg.Server.Listen, "version", version,
 		"sonarr", len(cfg.Sonarr), "radarr", len(cfg.Radarr), "download_clients", len(clients), "prowlarr", cfg.Prowlarr != nil, "tracearr", tr != nil)
+	dry := ""
+	if cfg.DryRun {
+		dry = ", dry run on"
+	}
+	act.Printf(activity.Info, "improvearr %s started (%d sonarr, %d radarr, %d download clients, prowlarr %t, tracearr %t%s)",
+		version, len(cfg.Sonarr), len(cfg.Radarr), len(clients), cfg.Prowlarr != nil, tr != nil, dry)
+	defer act.Printf(activity.Info, "improvearr stopped")
 	if cfg.Server.APIKeyGenerated {
 		log.Warn("no server.api_key configured; generated a temporary one (it changes on restart)", "key", cfg.Server.APIKey)
 	}

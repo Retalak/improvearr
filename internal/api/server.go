@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
@@ -24,14 +25,20 @@ type Server struct {
 	cfg     *config.Config
 	eng     *engine.Engine
 	store   *store.Store
+	act     *activity.Log
 	ui      fs.FS
 	log     *slog.Logger
 	version string
+	done    chan struct{} // closed by Close, ends log streams
 }
 
-func New(cfg *config.Config, eng *engine.Engine, st *store.Store, ui fs.FS, log *slog.Logger, version string) *Server {
-	return &Server{cfg: cfg, eng: eng, store: st, ui: ui, log: log, version: version}
+func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
+	return &Server{cfg: cfg, eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
 }
+
+// Close ends open log streams so the HTTP server can shut down promptly.
+// Register it with http.Server.RegisterOnShutdown.
+func (s *Server) Close() { close(s.done) }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -42,6 +49,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/candidates/{id}/force", s.forceCandidate)
 	mux.HandleFunc("POST /api/v1/candidates/{id}/reject", s.rejectCandidate)
 	mux.HandleFunc("GET /api/v1/config", s.getConfig)
+	mux.HandleFunc("GET /api/v1/logs", s.getLogs)
+	mux.HandleFunc("GET /api/v1/logs/stream", s.streamLogs)
 
 	// Sources
 	mux.HandleFunc("POST /api/v1/releases", s.submitRelease)                    // generic JSON
@@ -197,6 +206,7 @@ func (s *Server) submitTo(ctx context.Context, instance, kind string, rel engine
 		if err != nil {
 			if !errors.Is(err, store.ErrDuplicate) {
 				errs = append(errs, err)
+				s.act.Errorf("submit:"+n, "%s: release from %s could not be evaluated: %v", n, rel.Source, err)
 			}
 			continue
 		}
@@ -286,6 +296,7 @@ func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrDuplicate):
 		out.Rejected, out.Rejections = true, []string{"already seen by improvearr"}
 	case err != nil:
+		s.act.Errorf("submit:"+inst, "%s: release from autobrr could not be evaluated: %v", inst, err)
 		writeErr(w, 400, err)
 		return
 	case c.Status == store.StatusRejected:
@@ -294,6 +305,69 @@ func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 		out.Approved = true // accepted by improvearr (held / queued for push)
 	}
 	writeJSON(w, 200, []resp{out})
+}
+
+// getLogs returns the most recent activity log entries (?lines=, default 500).
+func (s *Server) getLogs(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if n <= 0 {
+		n = 500
+	}
+	writeJSON(w, 200, map[string]any{"file": s.act.Path(), "entries": s.act.Recent(n)})
+}
+
+// streamLogs is a server-sent event stream of the activity log. It starts
+// with a "reset" event holding the recent entries (?lines=, default 500), then
+// sends one "entry" event per new line. EventSource cannot set headers, so the
+// UI passes the API key as ?apikey=.
+func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, 500, errors.New("streaming not supported"))
+		return
+	}
+	n, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if n <= 0 {
+		n = 500
+	}
+	backlog, ch, unsubscribe := s.act.Subscribe(n)
+	defer unsubscribe()
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no") // nginx: don't buffer the stream
+	w.WriteHeader(200)
+	send := func(event string, v any) bool {
+		b, _ := json.Marshal(v)
+		if _, err := w.Write([]byte("event: " + event + "\ndata: " + string(b) + "\n\n")); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send("reset", backlog) {
+		return
+	}
+	ping := time.NewTicker(25 * time.Second) // keep proxies from closing an idle stream
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.done:
+			return
+		case e := <-ch:
+			if !send("entry", e) {
+				return
+			}
+		case <-ping.C:
+			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {

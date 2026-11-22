@@ -8,3 +8,4 @@ web/.env.local
 internal/web/dist/*
 !internal/web/dist/.gitkeep
 *.tsbuildinfo
+*.log
