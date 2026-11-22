@@ -86,6 +86,9 @@ func (p *Prowlarr) poll(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("prowlarr search: %s: login failed, check the api_key", resp.Status)
+		}
 		return fmt.Errorf("prowlarr search: %s", resp.Status)
 	}
 	var releases []prowlarrRelease

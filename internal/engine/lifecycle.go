@@ -96,6 +96,11 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		c.Reason = reason
 		return e.store.Save(ctx, c)
 	}
+	// waitErr is wait for a failed call to another app, which is also logged as an error.
+	waitErr := func(what string, err error) error {
+		e.act.Errorf("%s: %s: %v", describe(c), what, err)
+		return wait(what + ": " + err.Error())
+	}
 	if !force {
 		if rules.Schedule.GatesImport() && !rules.Schedule.Allows(e.now()) {
 			return wait("outside the allowed import schedule")
@@ -103,7 +108,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		if rules.Playback.Enabled && e.tracearr != nil {
 			watching, who, err := e.isPlaying(ctx, inst, c)
 			if err != nil {
-				return wait("tracearr unavailable: " + err.Error())
+				return waitErr("tracearr unavailable", err)
 			}
 			if watching {
 				return wait("currently being watched by " + who)
@@ -114,8 +119,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	ac := inst.Client
 	preview, err := ac.ManualImportPreview(ctx, c.DownloadPath)
 	if err != nil {
-		e.act.Errorf("%s: %s could not read the download: %v", describe(c), inst.Config.Name, err)
-		return wait(inst.Config.Name + " could not read the download: " + err.Error())
+		return waitErr(inst.Config.Name+" could not read the download", err)
 	}
 	if len(preview) == 0 {
 		if e.now().Sub(c.StageAt) > noFilesGrace { // fail logs it
@@ -127,14 +131,14 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 
 	parsed, err := ac.Parse(ctx, c.Title)
 	if err != nil {
-		return wait("parsing release: " + err.Error())
+		return waitErr("parsing release", err)
 	}
 	if parsed.Media == nil {
 		return e.fail(ctx, inst, c, "release no longer matches anything in "+inst.Config.Name, false)
 	}
 	profile, err := ac.QualityProfile(ctx, parsed.Media.QualityProfileID)
 	if err != nil {
-		return wait("loading quality profile: " + err.Error())
+		return waitErr("loading quality profile", err)
 	}
 	var ids []int
 	for _, it := range preview {
@@ -142,7 +146,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	}
 	current, err := ac.CurrentFiles(ctx, ids)
 	if err != nil {
-		return wait("loading current files: " + err.Error())
+		return waitErr("loading current files", err)
 	}
 
 	plan := importPlan{Previous: map[int]int{}}
@@ -180,7 +184,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 			f, seen := files[fid]
 			if !seen {
 				if f, err = ac.FileByID(ctx, fid); err != nil {
-					return wait("loading current file: " + err.Error())
+					return waitErr("loading current file", err)
 				}
 				files[fid] = f
 			}
@@ -227,8 +231,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 
 	cmdID, err := ac.ManualImport(ctx, plan.Files, e.importMode(inst, c))
 	if err != nil {
-		e.act.Errorf("%s: starting import: %v", describe(c), err)
-		return wait("starting import: " + err.Error())
+		return waitErr("starting import", err)
 	}
 	raw, _ := json.Marshal(plan)
 	c.Status, c.CommandID, c.ImportPlan, c.StageAt = store.StatusImporting, cmdID, string(raw), e.now()

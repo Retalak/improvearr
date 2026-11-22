@@ -55,6 +55,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		if !inst.importMode() && rules.Playback.Enabled && e.tracearr != nil {
 			watching, who, err := e.isPlaying(ctx, inst, &held[0])
 			if err != nil {
+				e.act.Errorf("%s: tracearr unavailable: %v", describe(&held[0]), err)
 				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error())
 			}
 			if watching {
