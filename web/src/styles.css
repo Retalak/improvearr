@@ -53,3 +53,26 @@ td.title { word-break: break-all; max-width: 420px; }
 .dryrun { background: rgba(255,165,0,.12); border: 1px solid var(--warn); border-radius: 4px; padding: 10px 12px; margin-bottom: 14px; }
 .dryrun code { background: rgba(0,0,0,.3); padding: 1px 4px; border-radius: 3px; }
 .tag.manual { background: var(--accent); color: #fff; margin-right: 2px; }
+.logs { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 110px); min-height: 300px; }
+.logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.logbar input[type=search] { background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 5px 8px; min-width: 180px; flex: 1; max-width: 320px; }
+.conn { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 12px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.chip.on { color: #fff; border-color: transparent; background: var(--cat, var(--border)); }
+.follow { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.logbox { flex: 1; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.logbox .empty { padding: 0 12px; }
+.logline { display: flex; gap: 10px; padding: 1px 12px; line-height: 1.5; }
+.logline:hover { background: rgba(255,255,255,.04); }
+.logline .ts { color: var(--muted); white-space: nowrap; }
+.logline .cat { width: 72px; flex: none; font-weight: 600; color: var(--cat, var(--muted)); }
+.logline .msg { word-break: break-word; }
+.logline.cat-ERROR .msg { color: #ff8a8a; }
+.cat-QUEUED { --cat: var(--accent); }
+.cat-ACTIVE { --cat: #7a5af5; }
+.cat-UPGRADED { --cat: var(--ok); }
+.cat-RSS { --cat: #20a9a9; }
+.cat-ERROR { --cat: var(--bad); }
+.cat-INFO { --cat: #8a8a96; }
+@media (max-width: 700px) { .logline { flex-wrap: wrap; gap: 0 8px; } .logs { height: 70vh; } }

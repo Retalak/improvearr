@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/download"
@@ -544,5 +545,46 @@ func TestDryRunManualRejectRemovesDownload(t *testing.T) {
 	}
 	if len(h.client.removed) != 1 {
 		t.Fatal("rejecting a manually grabbed download should remove it, even in dry run")
+	}
+}
+
+// The activity log gets one line per real event, not one per evaluated release or per tick.
+func TestActivityLog(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "import", config.Rules{
+		Delay:    config.Duration(time.Hour),
+		Playback: config.Playback{Enabled: true, Scope: "item"},
+	}, tracearrServer(t, &watching))
+	act, err := activity.Open(activity.Options{Path: filepath.Join(t.TempDir(), "activity.log")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer act.Close()
+	h.e.SetActivity(act)
+
+	h.submit(t, "Show.S01E02.720p.WEB-DL") // same quality: rejected, not logged
+	h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	*h.now = h.now.Add(2 * time.Hour)
+	h.e.Tick(ctx)
+	h.client.finishAll()
+	for range 3 { // waiting on playback for several ticks: logged once (download finished)
+		h.e.Tick(ctx)
+	}
+	watching = false
+	h.e.Tick(ctx)
+
+	var got []string
+	for _, e := range act.Recent(0) {
+		got = append(got, string(e.Category)+" "+e.Message)
+	}
+	want := []string{"QUEUED", "ACTIVE", "ACTIVE", "ACTIVE", "UPGRADED"}
+	if len(got) != len(want) {
+		t.Fatalf("want %d entries, got:\n%s", len(want), strings.Join(got, "\n"))
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(got[i], w+" sonarr: Show S01E02 — Show.S01E02.1080p.WEB-DL") {
+			t.Fatalf("entry %d: want %s, got:\n%s", i, w, strings.Join(got, "\n"))
+		}
 	}
 }
