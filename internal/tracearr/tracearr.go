@@ -69,6 +69,9 @@ func (c *Client) Streams(ctx context.Context) ([]Stream, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("tracearr streams: %s: login failed, check the api_key (trr_pub_…)", resp.Status)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("tracearr streams: %s", resp.Status)
 	}

@@ -52,7 +52,11 @@ func (q *qbittorrent) login(ctx context.Context) error {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) == "Fails." {
-		return fmt.Errorf("qbittorrent login failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
+		hint := "check the username and password"
+		if resp.StatusCode == http.StatusForbidden {
+			hint = "qBittorrent has banned improvearr's IP after too many failed logins"
+		}
+		return fmt.Errorf("qbittorrent login failed (%s): %s %s", hint, resp.Status, strings.TrimSpace(string(body)))
 	}
 	q.loggedIn = true
 	return nil
