@@ -100,6 +100,13 @@ type PathMapping struct {
 	Instance string `yaml:"instance" json:"instance,omitempty"` // optional: only for this *arr instance
 }
 
+// DefaultProwlarrInterval matches Sonarr/Radarr's default RSS sync interval.
+const DefaultProwlarrInterval = 15 * time.Minute
+
+// MinSafeProwlarrInterval is the interval below which improvearr warns that
+// indexers may rate-limit or ban for polling too often.
+const MinSafeProwlarrInterval = 10 * time.Minute
+
 type Prowlarr struct {
 	URL        string   `yaml:"url" json:"url"`
 	APIKey     string   `yaml:"api_key" json:"-"`
@@ -212,7 +219,7 @@ func Load(path string) (*Config, error) {
 		cfg.Server.APIKeyGenerated = true
 	}
 	if cfg.Prowlarr != nil && cfg.Prowlarr.Interval == 0 {
-		cfg.Prowlarr.Interval = Duration(5 * time.Minute)
+		cfg.Prowlarr.Interval = Duration(DefaultProwlarrInterval)
 	}
 	if cfg.Tracearr != nil && cfg.Tracearr.CacheTTL == 0 {
 		cfg.Tracearr.CacheTTL = Duration(15 * time.Second)
