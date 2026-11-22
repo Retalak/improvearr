@@ -9,8 +9,8 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// FS returns the built UI rooted at dist/.
+// FS returns the built UI (dist/app). dist/.gitkeep keeps the embed valid before the UI is built.
 func FS() fs.FS {
-	sub, _ := fs.Sub(dist, "dist")
+	sub, _ := fs.Sub(dist, "dist/app")
 	return sub
 }
