@@ -1,0 +1,304 @@
+// Package api serves improvearr's REST API, source webhooks and the web UI.
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"html"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Retalak/improvearr/internal/arr"
+	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/store"
+)
+
+type Server struct {
+	cfg     *config.Config
+	eng     *engine.Engine
+	store   *store.Store
+	ui      fs.FS
+	log     *slog.Logger
+	version string
+}
+
+func New(cfg *config.Config, eng *engine.Engine, st *store.Store, ui fs.FS, log *slog.Logger, version string) *Server {
+	return &Server{cfg: cfg, eng: eng, store: st, ui: ui, log: log, version: version}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// UI-facing API (API key or basic auth)
+	mux.HandleFunc("GET /api/v1/status", s.status)
+	mux.HandleFunc("GET /api/v1/candidates", s.listCandidates)
+	mux.HandleFunc("POST /api/v1/candidates/{id}/push", s.pushCandidate)
+	mux.HandleFunc("POST /api/v1/candidates/{id}/reject", s.rejectCandidate)
+	mux.HandleFunc("GET /api/v1/config", s.getConfig)
+
+	// Sources
+	mux.HandleFunc("POST /api/v1/releases", s.submitRelease)                    // generic JSON
+	mux.HandleFunc("POST /api/v1/webhook/autobrr", s.autobrrWebhook)            // autobrr "Webhook" action
+	mux.HandleFunc("POST /compat/{instance}/api/v3/release/push", s.compatPush) // autobrr Sonarr/Radarr action
+
+	mux.HandleFunc("GET /", s.serveUI)
+	return s.auth(mux)
+}
+
+// auth: /api and /compat accept the API key (header or ?apikey=) or basic auth;
+// the UI requires basic auth when a username is configured.
+func (s *Server) auth(next http.Handler) http.Handler {
+	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+	basicOK := func(r *http.Request) bool {
+		if s.cfg.Server.Username == "" {
+			return false
+		}
+		u, p, ok := r.BasicAuth()
+		return ok && eq(u, s.cfg.Server.Username) && eq(p, s.cfg.Server.Password)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/compat/")
+		if isAPI {
+			key := r.Header.Get("X-Api-Key")
+			if key == "" {
+				key = r.URL.Query().Get("apikey")
+			}
+			if (key != "" && eq(key, s.cfg.Server.APIKey)) || basicOK(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
+			return
+		}
+		if s.cfg.Server.Username != "" && !basicOK(r) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="improvearr"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, err error) {
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	counts, err := s.store.Counts(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	type instStatus struct {
+		Name  string   `json:"name"`
+		Kind  arr.Kind `json:"kind"`
+		OK    bool     `json:"ok"`
+		Error string   `json:"error,omitempty"`
+	}
+	var insts []instStatus
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	for _, list := range [][]config.ArrInstance{s.cfg.Sonarr, s.cfg.Radarr} {
+		for _, ic := range list {
+			in, _ := s.eng.Instance(ic.Name)
+			st := instStatus{Name: ic.Name, Kind: in.Client.Kind, OK: true}
+			if err := in.Client.Ping(ctx); err != nil {
+				st.OK, st.Error = false, err.Error()
+			}
+			insts = append(insts, st)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts})
+}
+
+func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	cs, err := s.store.List(r.Context(), store.Status(r.URL.Query().Get("status")), limit)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	if cs == nil {
+		cs = []store.Candidate{}
+	}
+	writeJSON(w, 200, cs)
+}
+
+func (s *Server) pushCandidate(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	c, err := s.eng.ForcePush(r.Context(), id)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, c)
+}
+
+func (s *Server) rejectCandidate(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err := s.eng.Reject(r.Context(), id); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
+	// Secrets are tagged json:"-" in the config types, so this is safe to expose.
+	writeJSON(w, 200, s.cfg)
+}
+
+// submitTo submits a release to one named instance, or to every instance of a kind.
+func (s *Server) submitTo(ctx context.Context, instance, kind string, rel engine.Release) ([]*store.Candidate, error) {
+	var names []string
+	switch {
+	case instance != "":
+		names = []string{instance}
+	case kind == "sonarr" || kind == "radarr":
+		for _, in := range s.eng.InstancesOfKind(arr.Kind(kind)) {
+			names = append(names, in.Config.Name)
+		}
+	default:
+		return nil, errors.New(`specify "instance" or "type" (sonarr|radarr)`)
+	}
+	var out []*store.Candidate
+	var errs []error
+	for _, n := range names {
+		c, err := s.eng.Submit(ctx, n, rel)
+		if err != nil {
+			if !errors.Is(err, store.ErrDuplicate) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, errors.Join(errs...)
+}
+
+type releaseRequest struct {
+	engine.Release
+	Instance string `json:"instance"`
+	Type     string `json:"type"`
+}
+
+func (s *Server) submitRelease(w http.ResponseWriter, r *http.Request) {
+	var req releaseRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if req.Source == "" {
+		req.Source = "api"
+	}
+	cs, err := s.submitTo(r.Context(), req.Instance, req.Type, req.Release)
+	if err != nil && len(cs) == 0 {
+		writeErr(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, cs)
+}
+
+// autobrrWebhook accepts autobrr's Webhook action. Suggested payload:
+//
+//	{"release_name":"{{ .TorrentName }}","download_url":"{{ .TorrentUrl }}","magnet":"{{ .MagnetURI }}",
+//	 "indexer":"{{ .Indexer }}","size":{{ .Size }},"type":"sonarr"}
+func (s *Server) autobrrWebhook(w http.ResponseWriter, r *http.Request) {
+	var p struct {
+		ReleaseName string          `json:"release_name"`
+		DownloadURL string          `json:"download_url"`
+		Magnet      string          `json:"magnet"`
+		Indexer     string          `json:"indexer"`
+		Size        json.RawMessage `json:"size"`
+		Protocol    string          `json:"protocol"`
+		Instance    string          `json:"instance"`
+		Type        string          `json:"type"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	size, _ := strconv.ParseInt(strings.Trim(string(p.Size), `"`), 10, 64)
+	rel := engine.Release{
+		Title: p.ReleaseName, DownloadURL: p.DownloadURL, MagnetURL: p.Magnet, Indexer: p.Indexer,
+		Size: size, Protocol: p.Protocol, Source: "autobrr",
+	}
+	cs, err := s.submitTo(r.Context(), p.Instance, p.Type, rel)
+	if err != nil && len(cs) == 0 {
+		writeErr(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, cs)
+}
+
+// compatPush mimics Sonarr/Radarr's POST /api/v3/release/push so autobrr's
+// built-in Sonarr/Radarr actions can target improvearr directly: set the
+// action's host to http://improvearr:7979/compat/<instance> and the API key to
+// improvearr's key.
+func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
+	var p arr.PushRelease
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	inst := r.PathValue("instance")
+	c, err := s.eng.Submit(r.Context(), inst, engine.Release{
+		Title: p.Title, DownloadURL: p.DownloadURL, MagnetURL: p.MagnetURL, Protocol: p.Protocol,
+		Indexer: p.Indexer, Size: p.Size, PublishDate: p.PublishDate, Source: "autobrr",
+	})
+	type resp struct {
+		Title      string   `json:"title"`
+		Approved   bool     `json:"approved"`
+		Rejected   bool     `json:"rejected"`
+		Rejections []string `json:"rejections"`
+	}
+	out := resp{Title: p.Title, Rejections: []string{}}
+	switch {
+	case errors.Is(err, store.ErrDuplicate):
+		out.Rejected, out.Rejections = true, []string{"already seen by improvearr"}
+	case err != nil:
+		writeErr(w, 400, err)
+		return
+	case c.Status == store.StatusRejected:
+		out.Rejected, out.Rejections = true, []string{c.Reason}
+	default:
+		out.Approved = true // accepted by improvearr (held / queued for push)
+	}
+	writeJSON(w, 200, []resp{out})
+}
+
+func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/")
+	if path != "" && path != "index.html" {
+		if f, err := s.ui.Open(path); err == nil {
+			f.Close()
+			http.FileServerFS(s.ui).ServeHTTP(w, r)
+			return
+		}
+	}
+	// SPA fallback: serve index.html with the API key injected (like the *arrs do),
+	// so the UI can call the API. Protect the UI with basic auth if it is exposed.
+	idx, err := fs.ReadFile(s.ui, "index.html")
+	if err != nil {
+		http.Error(w, "web UI not built: run `make ui`", http.StatusNotFound)
+		return
+	}
+	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(s.cfg.Server.APIKey) + `"}</script>`
+	page := strings.Replace(string(idx), "</head>", inject+"</head>", 1)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(page))
+}

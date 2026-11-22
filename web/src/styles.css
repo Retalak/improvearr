@@ -1,0 +1,45 @@
+:root {
+  --bg: #1f1f23;
+  --panel: #2a2a30;
+  --border: #3a3a42;
+  --text: #e6e6e6;
+  --muted: #9a9aa5;
+  --accent: #5d9cec;
+  --ok: #27c24c;
+  --bad: #f05050;
+  --warn: #ffa500;
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+.layout { display: flex; min-height: 100vh; }
+aside { width: 220px; background: var(--panel); border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+aside h1 { font-size: 20px; margin: 0; color: var(--accent); }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav button { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 4px; display: flex; justify-content: space-between; }
+nav button:hover { background: var(--border); }
+nav button.active { background: var(--accent); color: #fff; }
+.badge { background: rgba(255,255,255,.15); border-radius: 10px; padding: 0 7px; font-size: 12px; }
+.instances { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.instances small { color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+footer { margin-top: auto; color: var(--muted); font-size: 12px; }
+main { flex: 1; padding: 20px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+td.title { word-break: break-all; max-width: 420px; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.actions { white-space: nowrap; }
+.actions button { background: var(--accent); color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; margin-right: 4px; cursor: pointer; }
+.actions button.danger { background: var(--bad); }
+.status { padding: 1px 6px; border-radius: 3px; font-size: 12px; background: var(--border); }
+.status.pushed { background: var(--ok); } .status.held { background: var(--accent); }
+.status.rejected, .status.failed { background: var(--bad); } .status.expired { background: var(--warn); }
+.error { background: var(--bad); color: #fff; padding: 10px; border-radius: 4px; margin-bottom: 12px; }
+.empty { color: var(--muted); }
+.config { background: var(--panel); padding: 16px; border-radius: 4px; overflow: auto; }
+@media (max-width: 700px) { .layout { flex-direction: column; } aside { width: auto; } }

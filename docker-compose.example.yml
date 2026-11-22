@@ -1,0 +1,11 @@
+services:
+  improvearr:
+    build: .
+    container_name: improvearr
+    restart: unless-stopped
+    ports:
+      - "7979:7979"
+    environment:
+      - TZ=Europe/London
+    volumes:
+      - ./config:/config   # put config.yml here; improvearr.db is created alongside it
