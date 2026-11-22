@@ -58,9 +58,7 @@ func (p *Prowlarr) Run(ctx context.Context) {
 	for {
 		if err := p.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			p.log.Error("prowlarr poll failed", "err", err)
-			p.act.Errorf("prowlarr", "Prowlarr poll failed: %v", err)
-		} else if err == nil {
-			p.act.Resolved("prowlarr")
+			p.act.Errorf("Prowlarr poll failed: %v", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -135,8 +133,7 @@ func (p *Prowlarr) poll(ctx context.Context) error {
 	// One line per poll, not per release.
 	p.act.Printf(activity.RSS, "polled Prowlarr: %d releases, %d new, %d queued", len(releases), fresh, queued)
 	for name, n := range failed {
-		// Throttled per instance: if the *arr is down every poll would say so.
-		p.act.Errorf("prowlarr-submit:"+name, "%s: %d release(s) from Prowlarr could not be evaluated: %v", name, n, lastErr[name])
+		p.act.Errorf("%s: %d release(s) from Prowlarr could not be evaluated: %v", name, n, lastErr[name])
 	}
 	return nil
 }

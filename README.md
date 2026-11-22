@@ -122,7 +122,9 @@ improvearr writes a timestamped activity log (`activity_log.file`, default `impr
 The categories are `QUEUED`, `ACTIVE` (download started or finished, import started), `UPGRADED`, `RSS` (one line per Prowlarr poll), `ERROR` and `INFO` (start-up, manual rejects, expiries, dry-run decisions). To keep the file small:
 - releases that are evaluated and rejected aren't logged (that's most of what Prowlarr and autobrr send; they're under *Rejected* in the UI);
 - "waiting" states (schedule, playback) aren't logged on every tick;
-- an error that repeats, such as a download client or *arr being down, is logged at most every 15 minutes, with a count of how many times it was repeated.
+- releases from a Prowlarr poll that fail to evaluate are summed into one error line per instance per poll.
+
+Errors are always logged as they occur, including repeats. If a download client or an *arr is down, the same error is logged on every check (every `tick_interval`, 30s by default) until it's back.
 
 The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (default 14) of these are kept. The API serves it at `GET /api/v1/logs?lines=N` and as a server-sent event stream at `GET /api/v1/logs/stream`. If you run a reverse proxy, turn off response buffering for the stream; improvearr already sends `X-Accel-Buffering: no` for nginx.
 
