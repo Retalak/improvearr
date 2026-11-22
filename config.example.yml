@@ -69,7 +69,7 @@ radarr:
 prowlarr:
   url: http://prowlarr:9696
   api_key: "<prowlarr api key>"
-  interval: 10m
+  interval: 15m               # each poll queries every indexer; below 10m risks bans
   # indexer_ids: [1, 2]       # default: all indexers
 
 # Tracearr public API (Settings → API keys in Tracearr; key starts with trr_pub_).

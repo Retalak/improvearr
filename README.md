@@ -59,6 +59,12 @@ Set `mode: push` on an instance to hand releases to the *arr's `/api/v3/release/
 4. **Hardlinks.** Turn on *Settings → Media Management → Use Hardlinks instead of Copy* in Sonarr/Radarr, so imported torrents keep seeding without taking extra space.
 5. **Sources.** Point improvearr at Prowlarr (polling) and/or autobrr (below). Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
 
+### Prowlarr polling
+
+Each poll asks Prowlarr for the latest releases with an empty query, and Prowlarr sends that request live to every indexer (or only those in `indexer_ids`). This load is on top of the *arrs' own RSS sync. `prowlarr.interval` defaults to `15m`, and improvearr logs a warning if it's below `10m`, since polling that often can get you rate-limited or banned. Check your trackers' rules.
+
+The time of the last poll is saved in the database. After a restart, improvearr waits out the rest of the interval instead of polling right away, so restarting doesn't add requests to your indexers.
+
 ### autobrr
 
 Pick one of two options:
