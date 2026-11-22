@@ -87,7 +87,10 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candidate, force bool) error {
 	rules := inst.Config.Rules
 	wait := func(reason string) error {
-		c.Reason = "waiting: " + reason
+		if !strings.HasPrefix(reason, "dry run:") {
+			reason = "waiting: " + reason
+		}
+		c.Reason = reason
 		return e.store.Save(ctx, c)
 	}
 	if !force {
@@ -200,6 +203,13 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		}
 	}
 
+	if inst.Config.DryRun && !force {
+		if len(plan.Files) == 0 {
+			return wait("dry run: would reject: nothing to import: " + strings.Join(plan.Skipped, "; "))
+		}
+		return wait(fmt.Sprintf("dry run: would import %d file(s) into %s (use Import now to import it)",
+			len(plan.Files), inst.Config.Name))
+	}
 	if len(plan.Files) == 0 {
 		e.removeDownload(ctx, c, true)
 		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
@@ -311,6 +321,10 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteData bool) {
 	client := e.clients[c.DownloadClient]
 	if client == nil || c.DownloadID == "" {
+		return
+	}
+	if inst, ok := e.instances[c.Instance]; ok && inst.Config.DryRun && !c.Manual {
+		e.log.Info("dry run: would remove download", "client", client.Name(), "title", c.Title, "delete_data", deleteData)
 		return
 	}
 	if err := client.Remove(ctx, c.DownloadID, deleteData); err != nil {

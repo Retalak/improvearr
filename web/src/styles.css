@@ -49,3 +49,7 @@ td.title { word-break: break-all; max-width: 420px; }
 .empty { color: var(--muted); }
 .config { background: var(--panel); padding: 16px; border-radius: 4px; overflow: auto; }
 @media (max-width: 700px) { .layout { flex-direction: column; } aside { width: auto; } }
+.tag { white-space: nowrap; margin-left: 6px; font-size: 10px; text-transform: uppercase; background: var(--warn); color: #000; border-radius: 3px; padding: 0 5px; }
+.dryrun { background: rgba(255,165,0,.12); border: 1px solid var(--warn); border-radius: 4px; padding: 10px 12px; margin-bottom: 14px; }
+.dryrun code { background: rgba(0,0,0,.3); padding: 1px 4px; border-radius: 3px; }
+.tag.manual { background: var(--accent); color: #fff; margin-right: 2px; }
