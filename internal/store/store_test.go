@@ -49,3 +49,33 @@ func TestMigrateAddsManualColumn(t *testing.T) {
 		t.Fatalf("manual flag not persisted after migration: %+v %v", got, err)
 	}
 }
+
+func TestTimeStatePersists(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.GetTime(ctx, "k"); err != nil || ok {
+		t.Fatalf("empty store: ok=%v err=%v", ok, err)
+	}
+	want := time.Date(2026, 11, 22, 10, 30, 0, 123, time.UTC)
+	if err := s.SetTime(ctx, "k", want.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTime(ctx, "k", want); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, ok, err := s.GetTime(ctx, "k")
+	if err != nil || !ok || !got.Equal(want) {
+		t.Fatalf("after reopen: got %v ok=%v err=%v, want %v", got, ok, err, want)
+	}
+}

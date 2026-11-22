@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS blocklist (
 	at INTEGER NOT NULL,
 	PRIMARY KEY (instance, title)
 );
+
+CREATE TABLE IF NOT EXISTS state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 
 func Open(path string) (*Store, error) {
@@ -172,6 +177,31 @@ func migrate(db *sql.DB) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// GetTime returns a timestamp saved with SetTime, and false if none is saved.
+func (s *Store) GetTime(ctx context.Context, key string) (time.Time, bool, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM state WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return t, true, nil
+}
+
+// SetTime saves a timestamp under key, replacing any earlier one.
+func (s *Store) SetTime(ctx context.Context, key string, t time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		key, t.UTC().Format(time.RFC3339Nano))
+	return err
+}
 
 // ErrDuplicate is returned when the same release was already recorded for an instance.
 var ErrDuplicate = errors.New("release already seen")
