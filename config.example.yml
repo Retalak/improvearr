@@ -7,13 +7,41 @@ server:
   # password: secret
 
 database: improvearr.db
-tick_interval: 30s            # how often held releases are re-checked
+tick_interval: 30s            # how often holds, downloads and imports are checked
+
+# Download clients used in import mode. The category must NOT be one that
+# Sonarr/Radarr watch: they should never see these downloads until improvearr
+# triggers the manual import. Its save path must be visible to Sonarr/Radarr.
+download_clients:
+  - name: qbittorrent
+    type: qbittorrent
+    url: http://qbittorrent:8080
+    username: admin
+    password: "<password>"
+    category: improvearr
+    # Translate paths as qBittorrent reports them into paths Sonarr/Radarr see.
+    # Not needed if every container mounts the downloads at the same path.
+    path_mappings:
+      - from: /downloads
+        to: /data/downloads
+      # - from: /downloads
+      #   to: /movies-dl
+      #   instance: radarr     # optional: mapping only for one *arr instance
+
+  - name: sabnzbd
+    type: sabnzbd
+    url: http://sabnzbd:8080
+    api_key: "<sabnzbd api key>"
+    category: improvearr
 
 sonarr:
   - name: sonarr
     url: http://sonarr:8989
     api_key: "<sonarr api key>"
-    # download_client_id: 1   # optional: force a specific download client for pushes
+    # mode: import            # import (default) | push
+    # import_mode: auto       # auto (torrent: copy/hardlink, usenet: move) | copy | move
+    # torrent_client: qbittorrent   # default: first client of that kind
+    # usenet_client: sabnzbd
     # rules:                  # optional per-instance overrides of the global rules
     #   max_upgrades: 1
 
@@ -44,18 +72,19 @@ rules:
   max_upgrades: 3
 
   # Hold a qualifying upgrade this long, starting from the first qualifying release for that item.
-  # Better releases that arrive during the hold replace it; the best one is pushed.
+  # Better releases that arrive during the hold replace it; the best one is downloaded.
   delay: 6h
 
-  # Give up on releases that are still blocked (schedule/playback) this long after their delay ends.
+  # Give up on held releases still blocked by the download schedule this long after their delay.
   max_hold: 72h
 
   # Require custom-format-only upgrades to gain at least this many points
   # (on top of the profile's own "minimum custom format score increment").
   min_format_score_gain: 0
 
-  # Only push upgrades inside these windows (end before start wraps past midnight).
+  # Time windows (end before start wraps past midnight).
   schedule:
+    gate: import              # what the windows restrict: import (default) | download | both
     timezone: Europe/London
     windows:
       - start: "01:00"
@@ -64,10 +93,18 @@ rules:
         start: "10:00"
         end: "12:00"
 
-  # Don't push while someone is watching. scope: item | series | any
+  # Don't import (or push) while someone is watching. scope: item | series | any
   playback:
     enabled: true
     scope: item
 
-  # Releases for items with no file yet: passthrough (push immediately, no rules) | ignore
-  missing: passthrough
+  # Fail and blocklist downloads that have not finished in this time (0 = never).
+  download_timeout: 24h
+
+  # Remove torrents from the client after import (default false: keep seeding;
+  # the library copy is a hardlink when Sonarr/Radarr's "Use Hardlinks" is on).
+  remove_after_import: false
+
+  # Releases for items with no file: ignore (default; the *arr's own RSS handles them)
+  # | passthrough (push them straight to the *arr).
+  missing: ignore

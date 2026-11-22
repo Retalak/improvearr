@@ -39,7 +39,7 @@ func (s *Server) Handler() http.Handler {
 	// UI-facing API (API key or basic auth)
 	mux.HandleFunc("GET /api/v1/status", s.status)
 	mux.HandleFunc("GET /api/v1/candidates", s.listCandidates)
-	mux.HandleFunc("POST /api/v1/candidates/{id}/push", s.pushCandidate)
+	mux.HandleFunc("POST /api/v1/candidates/{id}/force", s.forceCandidate)
 	mux.HandleFunc("POST /api/v1/candidates/{id}/reject", s.rejectCandidate)
 	mux.HandleFunc("GET /api/v1/config", s.getConfig)
 
@@ -103,30 +103,44 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type instStatus struct {
-		Name  string   `json:"name"`
-		Kind  arr.Kind `json:"kind"`
-		OK    bool     `json:"ok"`
-		Error string   `json:"error,omitempty"`
+		Name  string `json:"name"`
+		Kind  string `json:"kind"`
+		Mode  string `json:"mode,omitempty"`
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
 	}
-	var insts []instStatus
+	var insts, clients []instStatus
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	for _, list := range [][]config.ArrInstance{s.cfg.Sonarr, s.cfg.Radarr} {
 		for _, ic := range list {
 			in, _ := s.eng.Instance(ic.Name)
-			st := instStatus{Name: ic.Name, Kind: in.Client.Kind, OK: true}
+			st := instStatus{Name: ic.Name, Kind: string(in.Client.Kind), Mode: ic.Mode, OK: true}
 			if err := in.Client.Ping(ctx); err != nil {
 				st.OK, st.Error = false, err.Error()
 			}
 			insts = append(insts, st)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts})
+	for _, dc := range s.eng.DownloadClients() {
+		st := instStatus{Name: dc.Name(), Kind: dc.Protocol(), OK: true}
+		if err := dc.Ping(ctx); err != nil {
+			st.OK, st.Error = false, err.Error()
+		}
+		clients = append(clients, st)
+	}
+	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts, "downloadClients": clients})
 }
 
 func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	cs, err := s.store.List(r.Context(), store.Status(r.URL.Query().Get("status")), limit)
+	var statuses []store.Status
+	for _, st := range strings.Split(r.URL.Query().Get("status"), ",") {
+		if st != "" {
+			statuses = append(statuses, store.Status(st))
+		}
+	}
+	cs, err := s.store.List(r.Context(), statuses, limit)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -137,9 +151,10 @@ func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, cs)
 }
 
-func (s *Server) pushCandidate(w http.ResponseWriter, r *http.Request) {
+// forceCandidate grabs a held release or imports a downloaded one now, bypassing timing gates.
+func (s *Server) forceCandidate(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	c, err := s.eng.ForcePush(r.Context(), id)
+	c, err := s.eng.Force(r.Context(), id)
 	if err != nil {
 		writeErr(w, 400, err)
 		return

@@ -53,7 +53,7 @@ func TestEvaluateUpgrade(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			v := EvaluateUpgrade(p, c.cur, c.rel, c.minGain)
+			v := EvaluateUpgrade(p, c.cur, c.rel, EvalOptions{MinFormatScoreGain: c.minGain})
 			if v.Upgrade != c.want {
 				t.Fatalf("got %v (%s), want %v", v.Upgrade, v.Reason, c.want)
 			}
@@ -61,7 +61,10 @@ func TestEvaluateUpgrade(t *testing.T) {
 	}
 
 	p.UpgradeAllowed = false
-	if EvaluateUpgrade(p, file(1, "SDTV", 0, 1), rel(3, "WEBDL-1080p", 0, 1), 0).Upgrade {
+	if EvaluateUpgrade(p, file(1, "SDTV", 0, 1), rel(3, "WEBDL-1080p", 0, 1), EvalOptions{}).Upgrade {
 		t.Fatal("upgrades disabled in profile should block")
+	}
+	if !EvaluateUpgrade(p, file(1, "SDTV", 0, 1), rel(3, "WEBDL-1080p", 0, 1), EvalOptions{IgnoreUpgradeAllowed: true}).Upgrade {
+		t.Fatal("import mode should ignore the profile's upgrades-allowed flag")
 	}
 }

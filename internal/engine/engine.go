@@ -1,5 +1,7 @@
 // Package engine decides whether incoming releases are upgrades, holds them,
-// and pushes the best one to Sonarr/Radarr once improvearr's rules allow it.
+// and gets the best one into Sonarr/Radarr once improvearr's rules allow it:
+// either by downloading it itself and triggering a manual import ("import"
+// mode), or by pushing it to the *arr ("push" mode).
 package engine
 
 import (
@@ -14,6 +16,7 @@ import (
 
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/download"
 	"github.com/Retalak/improvearr/internal/store"
 	"github.com/Retalak/improvearr/internal/tracearr"
 )
@@ -35,23 +38,34 @@ type Instance struct {
 	Client *arr.Client
 }
 
+func (i *Instance) importMode() bool { return i.Config.Mode != "push" }
+
 type Engine struct {
 	store     *store.Store
 	instances map[string]*Instance
+	clients   map[string]download.Client
+	clientSeq []download.Client
 	tracearr  *tracearr.Client
 	log       *slog.Logger
 	now       func() time.Time
 }
 
-func New(st *store.Store, insts []*Instance, tr *tracearr.Client, log *slog.Logger) *Engine {
-	m := map[string]*Instance{}
+func New(st *store.Store, insts []*Instance, clients []download.Client, tr *tracearr.Client, log *slog.Logger) *Engine {
+	e := &Engine{store: st, instances: map[string]*Instance{}, clients: map[string]download.Client{},
+		clientSeq: clients, tracearr: tr, log: log, now: time.Now}
 	for _, i := range insts {
-		m[i.Config.Name] = i
+		e.instances[i.Config.Name] = i
 	}
-	return &Engine{store: st, instances: m, tracearr: tr, log: log, now: time.Now}
+	for _, c := range clients {
+		e.clients[c.Name()] = c
+	}
+	return e
 }
 
 func (e *Engine) Instance(name string) (*Instance, bool) { i, ok := e.instances[name]; return i, ok }
+
+// DownloadClients returns the configured download clients.
+func (e *Engine) DownloadClients() []download.Client { return e.clientSeq }
 
 // InstancesOfKind returns all configured instances of a kind.
 func (e *Engine) InstancesOfKind(k arr.Kind) []*Instance {
@@ -64,7 +78,31 @@ func (e *Engine) InstancesOfKind(k arr.Kind) []*Instance {
 	return out
 }
 
-// evaluation is the result of checking a release against an instance's library.
+// clientFor picks the download client for an instance and protocol.
+func (e *Engine) clientFor(inst *Instance, protocol string) download.Client {
+	name := inst.Config.TorrentClient
+	if protocol == "usenet" {
+		name = inst.Config.UsenetClient
+	}
+	if name != "" {
+		return e.clients[name]
+	}
+	for _, c := range e.clientSeq {
+		if c.Protocol() == protocol {
+			return c
+		}
+	}
+	return nil
+}
+
+func (e *Engine) evalOptions(inst *Instance) EvalOptions {
+	return EvalOptions{
+		MinFormatScoreGain:   inst.Config.Rules.MinFormatScoreGain,
+		IgnoreUpgradeAllowed: inst.importMode(),
+	}
+}
+
+// evaluation is the result of checking a release title against an instance's library.
 type evaluation struct {
 	parsed  *arr.ParsedRelease
 	profile *arr.QualityProfile
@@ -90,59 +128,58 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		return nil, err
 	}
 
-	rules := inst.Config.Rules
 	withFile := 0
 	var reasons, current []string
 	for _, item := range parsed.Items {
-		if !item.HasFile {
-			continue
-		}
-		withFile++
 		f, err := c.File(ctx, item)
 		if err != nil {
 			return nil, err
 		}
 		if f == nil {
-			withFile--
 			continue
 		}
+		withFile++
 		current = append(current, fmt.Sprintf("%s (%d)", f.Quality.Quality.Name, f.CustomFormatScore))
-		v := EvaluateUpgrade(ev.profile, f, parsed, rules.MinFormatScoreGain)
+		ev.current = strings.Join(current, ", ")
+		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
 		if !v.Upgrade {
 			ev.reason = itemLabel(c.Kind, item) + ": " + v.Reason
-			ev.current = strings.Join(current, ", ")
 			return ev, nil
 		}
-		if rules.MaxUpgrades > 0 {
-			n, err := e.store.UpgradeCount(ctx, inst.Config.Name, item.ID)
-			if err != nil {
-				return nil, err
-			}
-			if n >= rules.MaxUpgrades {
-				ev.reason = fmt.Sprintf("%s: upgrade limit reached (%d/%d)", itemLabel(c.Kind, item), n, rules.MaxUpgrades)
-				ev.current = strings.Join(current, ", ")
-				return ev, nil
-			}
+		if reason, err := e.limitReached(ctx, inst, item.ID); err != nil {
+			return nil, err
+		} else if reason != "" {
+			ev.reason = itemLabel(c.Kind, item) + ": " + reason
+			return ev, nil
 		}
 		reasons = append(reasons, v.Reason)
 	}
-	ev.current = strings.Join(current, ", ")
 	if withFile == 0 {
 		ev.missing = true
 		ev.reason = "no existing file"
 		return ev, nil
 	}
 	if withFile < len(parsed.Items) {
-		// Mixed pack (some episodes missing). Treat as an upgrade only for the
-		// episodes with files; the *arr decides on the rest when pushed.
 		reasons = append(reasons, fmt.Sprintf("%d of %d episodes missing", len(parsed.Items)-withFile, len(parsed.Items)))
 	}
 	ev.ok = true
-	ev.reason = slices.Compact(reasons)[0]
+	ev.reason = reasons[0]
 	if len(reasons) > 1 {
 		ev.reason += fmt.Sprintf(" (+%d more)", len(reasons)-1)
 	}
 	return ev, nil
+}
+
+func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int) (string, error) {
+	max := inst.Config.Rules.MaxUpgrades
+	if max <= 0 {
+		return "", nil
+	}
+	n, err := e.store.UpgradeCount(ctx, inst.Config.Name, itemID)
+	if err != nil || n < max {
+		return "", err
+	}
+	return fmt.Sprintf("upgrade limit reached (%d/%d)", n, max), nil
 }
 
 // Submit evaluates a release against one instance and records the outcome.
@@ -172,7 +209,7 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	c := &store.Candidate{
 		Instance: instName, Source: r.Source, Title: r.Title, DownloadURL: r.DownloadURL,
 		MagnetURL: r.MagnetURL, Protocol: r.Protocol, Indexer: r.Indexer, Size: r.Size,
-		PublishDate: r.PublishDate, FirstSeen: now, HoldUntil: now, Reason: ev.reason,
+		PublishDate: r.PublishDate, FirstSeen: now, HoldUntil: now, StageAt: now, Reason: ev.reason,
 		Quality: ev.parsed.Quality.Quality.Name, Revision: ev.parsed.Quality.Revision.Version,
 		FormatScore: ev.parsed.CustomFormatScore, CurrentLabel: ev.current,
 	}
@@ -189,7 +226,13 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	}
 
 	rules := inst.Config.Rules
+	blockReason, blocked, err := e.store.Blocked(ctx, instName, r.Title)
+	if err != nil {
+		return nil, err
+	}
 	switch {
+	case blocked:
+		c.Status, c.Reason = store.StatusRejected, "blocklisted: "+blockReason
 	case ev.ok:
 		c.Status = store.StatusHeld
 		c.HoldUntil = now.Add(rules.Delay.D())
@@ -200,12 +243,11 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 			c.HoldUntil = t
 		}
 	case ev.missing && rules.Missing == "passthrough":
-		c.Status = store.StatusHeld // pushed on the next tick with no delay or gates
+		c.Status = store.StatusHeld // pushed to the *arr on the next tick with no delay or gates
 		c.Reason = "missing: passing through to " + instName
 		c.GroupKey = "missing:" + c.GroupKey
 	default:
 		c.Status = store.StatusRejected
-		now := now
 		c.DecidedAt = &now
 	}
 	if err := e.store.Insert(ctx, c); err != nil {
@@ -215,7 +257,7 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	return c, nil
 }
 
-// Run processes due holds every interval until ctx is cancelled.
+// Run processes holds and in-flight downloads every interval until ctx is cancelled.
 func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -229,8 +271,17 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Tick handles every group whose delay has elapsed.
+// Tick advances every in-flight release, then handles holds whose delay has elapsed.
 func (e *Engine) Tick(ctx context.Context) {
+	inflight, err := e.store.InFlight(ctx)
+	if err != nil {
+		e.log.Error("listing in-flight releases", "err", err)
+	}
+	for i := range inflight {
+		if err := e.advance(ctx, &inflight[i], false); err != nil {
+			e.log.Error("advancing release", "title", inflight[i].Title, "err", err)
+		}
+	}
 	groups, err := e.store.DueGroups(ctx, e.now())
 	if err != nil {
 		e.log.Error("listing due groups", "err", err)
@@ -243,134 +294,63 @@ func (e *Engine) Tick(ctx context.Context) {
 	}
 }
 
-// ForcePush pushes one candidate immediately, bypassing delay, schedule and playback gates.
-// The release is still re-evaluated and the *arr still makes the final call.
-func (e *Engine) ForcePush(ctx context.Context, id int64) (*store.Candidate, error) {
+// Force moves one candidate on immediately, bypassing delay, schedule and
+// playback gates: a held release is grabbed, a downloaded one is imported.
+// Upgrade checks still apply, and in push mode the *arr makes the final call.
+func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) {
 	c, err := e.store.Get(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	if c.Status != store.StatusHeld {
-		return nil, fmt.Errorf("candidate is %s, not held", c.Status)
 	}
 	inst, ok := e.instances[c.Instance]
 	if !ok {
 		return nil, fmt.Errorf("unknown instance %q", c.Instance)
 	}
-	if _, err := e.tryPush(ctx, inst, c, strings.HasPrefix(c.GroupKey, "missing:")); err != nil {
-		return nil, err
+	switch c.Status {
+	case store.StatusHeld:
+		if busy, err := e.store.GroupBusy(ctx, c.GroupKey); err != nil || busy {
+			return nil, errors.Join(err, errors.New("another release for this item is already in flight"))
+		}
+		if _, err := e.grab(ctx, inst, c, strings.HasPrefix(c.GroupKey, "missing:")); err != nil {
+			return nil, err
+		}
+	case store.StatusDownloaded:
+		if err := e.advance(ctx, c, true); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("candidate is %s; only held or downloaded releases can be forced", c.Status)
 	}
 	return e.store.Get(ctx, id)
 }
 
+// Reject drops a candidate, removing its download if improvearr started one.
 func (e *Engine) Reject(ctx context.Context, id int64) error {
-	return e.store.SetStatus(ctx, id, store.StatusRejected, "rejected manually")
-}
-
-func (e *Engine) processGroup(ctx context.Context, group string) error {
-	held, err := e.store.Held(ctx, group)
-	if err != nil || len(held) == 0 {
+	c, err := e.store.Get(ctx, id)
+	if err != nil {
 		return err
 	}
-	inst, ok := e.instances[held[0].Instance]
-	if !ok {
-		for _, c := range held {
-			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, "instance no longer configured")
-		}
-		return nil
+	if c.Status == store.StatusImporting || c.Status.Terminal() {
+		return fmt.Errorf("candidate is %s and cannot be rejected", c.Status)
 	}
-	missing := strings.HasPrefix(group, "missing:")
-	rules := inst.Config.Rules
-	now := e.now()
-
-	if !missing {
-		if rules.MaxHold > 0 && now.After(held[0].HoldUntil.Add(rules.MaxHold.D())) {
-			for _, c := range held {
-				_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
-			}
-			return nil
-		}
-		if !rules.Schedule.Allows(now) {
-			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule")
-		}
-		if rules.Playback.Enabled && e.tracearr != nil {
-			watching, who, err := e.isPlaying(ctx, inst, held[0], rules.Playback.Scope)
-			if err != nil {
-				// Fail closed: if we can't tell, don't risk interrupting someone.
-				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error())
-			}
-			if watching {
-				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who)
-			}
-		}
-	}
-
-	for i := range held {
-		pushed, err := e.tryPush(ctx, inst, &held[i], missing)
-		if err != nil {
-			return err
-		}
-		if pushed {
-			return nil
-		}
-	}
-	return nil
-}
-
-// tryPush re-validates and pushes one candidate. It returns true if the *arr accepted it.
-func (e *Engine) tryPush(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) (bool, error) {
-	if !missing {
-		// Library state may have changed while we were holding.
-		ev, err := e.evaluate(ctx, inst, c.Title)
-		if err != nil {
-			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, err.Error())
-			return false, nil
-		}
-		if !ev.ok {
-			return false, e.store.SetStatus(ctx, c.ID, store.StatusRejected, "no longer an upgrade: "+ev.reason)
-		}
-	}
-	res, err := inst.Client.Push(ctx, arr.PushRelease{
-		Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL, Protocol: c.Protocol,
-		Indexer: c.Indexer, PublishDate: c.PublishDate, Size: c.Size,
-		DownloadClientID: inst.Config.DownloadClientID,
-	})
-	if err != nil {
-		_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, err.Error())
-		return false, nil
-	}
-	if !res.Approved {
-		return false, e.store.SetStatus(ctx, c.ID, store.StatusRejected,
-			inst.Config.Name+" rejected: "+strings.Join(res.Rejections, "; "))
-	}
-	if err := e.store.SetStatus(ctx, c.ID, store.StatusPushed, "pushed to "+inst.Config.Name); err != nil {
-		return true, err
-	}
-	if err := e.store.SupersedeGroup(ctx, c.GroupKey, c.ID); err != nil {
-		return true, err
-	}
-	if !missing {
-		if err := e.store.RecordUpgrade(ctx, inst.Config.Name, c.ItemIDs, c.ID); err != nil {
-			return true, err
-		}
-	}
-	e.log.Info("release pushed", "instance", inst.Config.Name, "title", c.Title)
-	return true, nil
+	e.removeDownload(ctx, c, true)
+	c.Status, c.Reason = store.StatusRejected, "rejected manually"
+	return e.store.Save(ctx, c)
 }
 
 // isPlaying asks Tracearr whether the candidate's media is currently being played.
-func (e *Engine) isPlaying(ctx context.Context, inst *Instance, c store.Candidate, scope string) (bool, string, error) {
+func (e *Engine) isPlaying(ctx context.Context, inst *Instance, c *store.Candidate) (bool, string, error) {
 	streams, err := e.tracearr.Streams(ctx)
 	if err != nil {
 		return false, "", err
 	}
+	scope := inst.Config.Rules.Playback.Scope
 	if scope == "any" {
 		if len(streams) > 0 {
 			return true, streams[0].Username, nil
 		}
 		return false, "", nil
 	}
-	// Re-parse to get the media identity (cached profile, cheap call).
 	parsed, err := inst.Client.Parse(ctx, c.Title)
 	if err != nil {
 		return false, "", err

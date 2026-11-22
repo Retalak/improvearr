@@ -11,7 +11,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-COPY --from=ui /src/internal/web/dist ./internal/web/dist
+COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
 RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /improvearr ./cmd/improvearr
 
 FROM alpine:3.22
