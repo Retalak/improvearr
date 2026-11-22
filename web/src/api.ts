@@ -42,6 +42,7 @@ export interface Candidate {
   downloadClient?: string
   progress: number
   stageAt: string
+  manual: boolean
 }
 
 export interface StatusResponse {

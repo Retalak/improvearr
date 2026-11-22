@@ -106,6 +106,12 @@ export default function App() {
 
   const dryRun = new Set(status?.instances?.filter((i) => i.dryRun).map((i) => i.name))
 
+  // In dry run, a manual action is the only thing that really changes anything: confirm it.
+  const force = (c: Candidate, what: string) => {
+    if (dryRun.has(c.instance) && !confirm(`Dry run is on, but this will really ${what}:\n\n${c.title}\n\nContinue?`)) return
+    act(() => api.force(c.id))
+  }
+
   const count = (t: (typeof tabs)[number]) =>
     t.statuses && t.id !== 'rejected' ? t.statuses.reduce((n, s) => n + (status?.counts[s] ?? 0), 0) : 0
 
@@ -130,7 +136,8 @@ export default function App() {
         {dryRun.size > 0 && (
           <div className="dryrun">
             <strong>Dry run</strong> is on for {[...dryRun].join(', ')}: releases are evaluated and held, but nothing
-            is downloaded, pushed or imported. Each held release shows what would happen. Set{' '}
+            is downloaded, pushed or imported automatically. Each held release shows what would happen.{' '}
+            <em>Grab now</em> and <em>Import now</em> still work, so you can test single releases for real. Set{' '}
             <code>dry_run: false</code> and restart to go live.
           </div>
         )}
@@ -172,17 +179,21 @@ export default function App() {
                   <td>{c.current || '—'}</td>
                   <td>{when(c)}</td>
                   <td>
-                    <span className={`status ${c.status}`}>{c.status}</span> {c.reason}
+                    <span className={`status ${c.status}`}>{c.status}</span>
+                    {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {c.reason}
                   </td>
                   <td className="actions">
-                    {c.status === 'held' && !dryRun.has(c.instance) && (
-                      <button onClick={() => act(() => api.force(c.id))} title="Grab now, skipping the delay and schedule">
+                    {c.status === 'held' && (
+                      <button
+                        onClick={() => force(c, 'grab this release')}
+                        title="Grab now, skipping the delay and schedule"
+                      >
                         Grab now
                       </button>
                     )}
-                    {c.status === 'downloaded' && !dryRun.has(c.instance) && (
+                    {c.status === 'downloaded' && (
                       <button
-                        onClick={() => act(() => api.force(c.id))}
+                        onClick={() => force(c, 'import this release and replace the existing file')}
                         title="Import now, skipping the schedule and playback check"
                       >
                         Import now

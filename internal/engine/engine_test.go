@@ -443,9 +443,6 @@ func TestDryRunHoldsIndefinitely(t *testing.T) {
 	if got := h.get(t, worse.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "better release") {
 		t.Fatalf("other release: got %s (%q)", got.Status, got.Reason)
 	}
-	if _, err := h.e.Force(ctx, best.ID); err == nil || !strings.Contains(err.Error(), "dry run") {
-		t.Fatalf("force must be refused in dry run, got %v", err)
-	}
 
 	// Turning dry run off lets holds proceed (max_hold 0 here, so nothing expires).
 	inst.Config.DryRun = false
@@ -484,7 +481,7 @@ func TestDryRunDoesNotImportOrRemove(t *testing.T) {
 	h.client.finishAll()
 	h.e.Tick(ctx)
 	got := h.get(t, c.ID)
-	if got.Status != store.StatusDownloaded || got.Reason != "dry run: would import 1 file(s) into sonarr" {
+	if got.Status != store.StatusDownloaded || !strings.HasPrefix(got.Reason, "dry run: would import 1 file(s) into sonarr") {
 		t.Fatalf("got %s (%q)", got.Status, got.Reason)
 	}
 	if len(h.sonarr.imports) != 0 {
@@ -495,5 +492,57 @@ func TestDryRunDoesNotImportOrRemove(t *testing.T) {
 	}
 	if len(h.client.removed) != 0 {
 		t.Fatal("dry run must not remove downloads")
+	}
+}
+
+func TestDryRunManualOverride(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	h.e.instances["sonarr"].Config.DryRun = true
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusHeld || len(h.client.items) != 0 {
+		t.Fatalf("automatic processing must stay dry, got %s (%s)", got.Status, got.Reason)
+	}
+
+	// Grab now: really downloads, but only that step.
+	if _, err := h.e.Force(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloading || !got.Manual || len(h.client.items) != 1 {
+		t.Fatalf("Grab now should download in dry run, got %s manual=%v", got.Status, got.Manual)
+	}
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloaded || !strings.HasPrefix(got.Reason, "dry run: would import") {
+		t.Fatalf("a manual grab should still wait for Import now, got %s (%q)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.imports) != 0 {
+		t.Fatal("imported without Import now")
+	}
+
+	// Import now: really imports.
+	if _, err := h.e.Force(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get(t, c.ID); got.Status != store.StatusImported || len(h.sonarr.imports) != 1 {
+		t.Fatalf("Import now should import in dry run, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestDryRunManualRejectRemovesDownload(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	h.e.instances["sonarr"].Config.DryRun = true
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if _, err := h.e.Force(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Reject(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.client.removed) != 1 {
+		t.Fatal("rejecting a manually grabbed download should remove it, even in dry run")
 	}
 }
