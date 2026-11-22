@@ -39,35 +39,23 @@ func TestWriteParseAndReload(t *testing.T) {
 	}
 }
 
-func TestErrorThrottle(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	l, err := Open(Options{Path: filepath.Join(t.TempDir(), "a.log"), ErrorEvery: 10 * time.Minute})
+func TestErrorsAreNotThrottled(t *testing.T) {
+	l, err := Open(Options{Path: filepath.Join(t.TempDir(), "a.log")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	l.now = func() time.Time { return now }
 	for range 5 {
-		l.Errorf("qbit", "qbittorrent: connection refused")
+		l.Errorf("qbittorrent: %s", "connection refused")
 	}
-	if n := len(l.Recent(0)); n != 1 {
-		t.Fatalf("want 1 entry while throttled, got %d", n)
-	}
-	now = now.Add(11 * time.Minute)
-	l.Errorf("qbit", "qbittorrent: connection refused")
 	got := l.Recent(0)
-	if len(got) != 2 || !strings.Contains(got[1].Message, "repeated 4 more times") {
-		t.Fatalf("after window: %+v", got)
+	if len(got) != 5 {
+		t.Fatalf("want every repeated error logged, got %d entries", len(got))
 	}
-	l.Errorf("", "unkeyed")
-	l.Errorf("", "unkeyed")
-	if n := len(l.Recent(0)); n != 4 {
-		t.Fatalf("unkeyed errors are never throttled, got %d entries", n)
-	}
-	l.Resolved("qbit")
-	l.Errorf("qbit", "back again")
-	if n := len(l.Recent(0)); n != 5 {
-		t.Fatalf("resolved key logs at once, got %d entries", n)
+	for _, e := range got {
+		if e.Category != Error || e.Message != "qbittorrent: connection refused" {
+			t.Fatalf("got %+v", e)
+		}
 	}
 }
 
@@ -122,8 +110,7 @@ func TestSubscribe(t *testing.T) {
 func TestNilLogIsSafe(t *testing.T) {
 	var l *Log
 	l.Printf(Info, "x")
-	l.Errorf("k", "x")
-	l.Resolved("k")
+	l.Errorf("x")
 	_ = l.Close()
 	if len(l.Recent(5)) != 0 {
 		t.Fatal("nil log has entries")

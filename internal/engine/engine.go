@@ -297,24 +297,24 @@ func (e *Engine) Tick(ctx context.Context) {
 	inflight, err := e.store.InFlight(ctx)
 	if err != nil {
 		e.log.Error("listing in-flight releases", "err", err)
-		e.act.Errorf("tick:inflight", "listing in-flight releases: %v", err)
+		e.act.Errorf("listing in-flight releases: %v", err)
 	}
 	for i := range inflight {
 		if err := e.advance(ctx, &inflight[i], false); err != nil {
 			e.log.Error("advancing release", "title", inflight[i].Title, "err", err)
-			e.act.Errorf(fmt.Sprintf("advance:%d", inflight[i].ID), "%s: %v", describe(&inflight[i]), err)
+			e.act.Errorf("%s: %v", describe(&inflight[i]), err)
 		}
 	}
 	groups, err := e.store.DueGroups(ctx, e.now())
 	if err != nil {
 		e.log.Error("listing due groups", "err", err)
-		e.act.Errorf("tick:due", "listing due holds: %v", err)
+		e.act.Errorf("listing due holds: %v", err)
 		return
 	}
 	for _, g := range groups {
 		if err := e.processGroup(ctx, g); err != nil {
 			e.log.Error("processing group", "group", g, "err", err)
-			e.act.Errorf("group:"+g, "processing queued releases for %s: %v", g, err)
+			e.act.Errorf("processing queued releases for %s: %v", g, err)
 		}
 	}
 }

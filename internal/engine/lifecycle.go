@@ -59,10 +59,9 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	item, err := client.Status(ctx, c.DownloadID)
 	if err != nil {
 		c.Reason = "download client error: " + err.Error()
-		e.act.Errorf("client:"+client.Name(), "%s: checking download: %v", client.Name(), err)
+		e.act.Errorf("%s: checking download: %v", client.Name(), err)
 		return e.store.Save(ctx, c)
 	}
-	e.act.Resolved("client:" + client.Name())
 	switch {
 	case item == nil:
 		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
@@ -115,7 +114,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	ac := inst.Client
 	preview, err := ac.ManualImportPreview(ctx, c.DownloadPath)
 	if err != nil {
-		e.act.Errorf(fmt.Sprintf("preview:%d", c.ID), "%s: %s could not read the download: %v", describe(c), inst.Config.Name, err)
+		e.act.Errorf("%s: %s could not read the download: %v", describe(c), inst.Config.Name, err)
 		return wait(inst.Config.Name + " could not read the download: " + err.Error())
 	}
 	if len(preview) == 0 {
@@ -228,7 +227,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 
 	cmdID, err := ac.ManualImport(ctx, plan.Files, e.importMode(inst, c))
 	if err != nil {
-		e.act.Errorf(fmt.Sprintf("import:%d", c.ID), "%s: starting import: %v", describe(c), err)
+		e.act.Errorf("%s: starting import: %v", describe(c), err)
 		return wait("starting import: " + err.Error())
 	}
 	raw, _ := json.Marshal(plan)
@@ -257,7 +256,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 	status, msg, err := inst.Client.CommandStatus(ctx, c.CommandID)
 	if err != nil {
 		c.Reason = "checking import: " + err.Error()
-		e.act.Errorf("arr:"+inst.Config.Name, "%s: checking import: %v", inst.Config.Name, err)
+		e.act.Errorf("%s: checking import: %v", inst.Config.Name, err)
 		return e.store.Save(ctx, c)
 	}
 	switch status {
@@ -279,7 +278,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 	after, err := inst.Client.CurrentFiles(ctx, ids)
 	if err != nil {
 		c.Reason = "verifying import: " + err.Error()
-		e.act.Errorf("arr:"+inst.Config.Name, "%s: verifying import: %v", inst.Config.Name, err)
+		e.act.Errorf("%s: verifying import: %v", inst.Config.Name, err)
 		return e.store.Save(ctx, c)
 	}
 	imported := map[int]bool{}
@@ -330,7 +329,7 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 	}
 	c.Status, c.Reason = store.StatusFailed, reason
 	e.log.Warn("release failed", "instance", inst.Config.Name, "title", c.Title, "reason", reason)
-	e.act.Errorf("", "%s failed: %s", describe(c), reason)
+	e.act.Errorf("%s failed: %s", describe(c), reason)
 	return e.store.Save(ctx, c)
 }
 
@@ -345,7 +344,7 @@ func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteD
 	}
 	if err := client.Remove(ctx, c.DownloadID, deleteData); err != nil {
 		e.log.Warn("removing download", "client", client.Name(), "title", c.Title, "err", err)
-		e.act.Errorf("", "%s: removing download from %s: %v", describe(c), client.Name(), err)
+		e.act.Errorf("%s: removing download from %s: %v", describe(c), client.Name(), err)
 	}
 }
 

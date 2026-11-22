@@ -3,8 +3,8 @@
 // downloads and imports, upgrades, Prowlarr polls and errors), rotated daily.
 //
 // It deliberately leaves out per-release noise such as every release that was
-// evaluated and rejected, so the file stays small enough to read. Repeated
-// errors are throttled per key.
+// evaluated and rejected, so the file stays small enough to read. Errors are
+// always written as they occur.
 //
 // Every method is safe on a nil *Log, which discards everything.
 package activity
@@ -65,8 +65,6 @@ type Options struct {
 	RetainDays int
 	// Backlog is how many recent entries are kept in memory for the UI.
 	Backlog int
-	// ErrorEvery throttles errors that share a key to one per interval.
-	ErrorEvery time.Duration
 }
 
 // Log is the activity log.
@@ -74,17 +72,11 @@ type Log struct {
 	opts Options
 	now  func() time.Time
 
-	mu      sync.Mutex
-	f       *os.File
-	day     string // YYYY-MM-DD of the open file
-	ring    []Entry
-	subs    map[chan Entry]struct{}
-	errSeen map[string]*throttle
-}
-
-type throttle struct {
-	last       time.Time
-	suppressed int
+	mu   sync.Mutex
+	f    *os.File
+	day  string // YYYY-MM-DD of the open file
+	ring []Entry
+	subs map[chan Entry]struct{}
 }
 
 // Open opens (or creates) the log file and loads its tail into memory.
@@ -92,15 +84,12 @@ func Open(opts Options) (*Log, error) {
 	if opts.Backlog <= 0 {
 		opts.Backlog = 1000
 	}
-	if opts.ErrorEvery <= 0 {
-		opts.ErrorEvery = 15 * time.Minute
-	}
 	if dir := filepath.Dir(opts.Path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
 	}
-	l := &Log{opts: opts, now: time.Now, subs: map[chan Entry]struct{}{}, errSeen: map[string]*throttle{}}
+	l := &Log{opts: opts, now: time.Now, subs: map[chan Entry]struct{}{}}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// A file left over from an earlier day is rotated under that day's name.
@@ -237,51 +226,12 @@ func (l *Log) Printf(cat Category, format string, args ...any) {
 	l.write(cat, fmt.Sprintf(format, args...))
 }
 
-// Errorf writes an error, but at most once per ErrorEvery for the same key, so
-// a failure that repeats every tick (an *arr or download client being down)
-// does not fill the file. The next entry for the key says how many were
-// suppressed. An empty key is never throttled.
-func (l *Log) Errorf(key, format string, args ...any) {
+// Errorf writes an error. Every error is written as it occurs.
+func (l *Log) Errorf(format string, args ...any) {
 	if l == nil {
 		return
 	}
-	msg := fmt.Sprintf(format, args...)
-	if key != "" {
-		l.mu.Lock()
-		t := l.errSeen[key]
-		now := l.now()
-		if t != nil && now.Sub(t.last) < l.opts.ErrorEvery {
-			t.suppressed++
-			l.mu.Unlock()
-			return
-		}
-		if t == nil {
-			t = &throttle{}
-			l.errSeen[key] = t
-		}
-		if t.suppressed > 0 {
-			msg += fmt.Sprintf(" (repeated %d more times)", t.suppressed)
-		}
-		t.last, t.suppressed = now, 0
-		// Forget keys that have gone quiet.
-		for k, v := range l.errSeen {
-			if now.Sub(v.last) > 4*l.opts.ErrorEvery && v.suppressed == 0 {
-				delete(l.errSeen, k)
-			}
-		}
-		l.mu.Unlock()
-	}
-	l.write(Error, msg)
-}
-
-// Resolved clears the throttle for key, so the next error for it is logged at once.
-func (l *Log) Resolved(key string) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	delete(l.errSeen, key)
-	l.mu.Unlock()
+	l.write(Error, fmt.Sprintf(format, args...))
 }
 
 func (l *Log) write(cat Category, msg string) {
