@@ -97,3 +97,9 @@ func (s Schedule) Allows(t time.Time) bool {
 	}
 	return false
 }
+
+// GatesDownload reports whether the schedule restricts starting downloads.
+func (s Schedule) GatesDownload() bool { return s.Gate == "download" || s.Gate == "both" }
+
+// GatesImport reports whether the schedule restricts imports (and pushes in push mode).
+func (s Schedule) GatesImport() bool { return s.Gate == "" || s.Gate == "import" || s.Gate == "both" }

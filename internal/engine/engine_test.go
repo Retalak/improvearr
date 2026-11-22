@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,55 +16,160 @@ import (
 
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/download"
 	"github.com/Retalak/improvearr/internal/store"
 	"github.com/Retalak/improvearr/internal/tracearr"
 )
 
-// fakeSonarr serves one series with one episode whose file is WEBDL-720p, score 0.
+// fakeSonarr serves one series ("Show", id 1) with one episode (S01E02, id 10).
+// Titles containing "1080p" parse as WEBDL-1080p, "GOOD" adds 50 to the score.
 type fakeSonarr struct {
-	mu     sync.Mutex
-	pushed []string
+	mu        sync.Mutex
+	pushed    []string
+	imports   [][]arr.ImportFile
+	fileID    int    // current episode file
+	fileQual  string // its quality name
+	rejection string // permanent rejection to return from the preview
+	profile   *arr.QualityProfile
+}
+
+func newFakeSonarr() *fakeSonarr {
+	return &fakeSonarr{fileID: 100, fileQual: "WEBDL-720p", profile: testProfile()}
+}
+
+func qualityFor(title string) (int, string) {
+	if strings.Contains(title, "1080p") {
+		return 3, "WEBDL-1080p"
+	}
+	return 5, "WEBDL-720p"
+}
+
+func qualityJSON(id int, name string) map[string]any {
+	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": 1}}
+}
+
+func scoreFor(title string) int {
+	if strings.Contains(title, "GOOD") {
+		return 50
+	}
+	return 0
 }
 
 func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
 	switch {
 	case r.URL.Path == "/api/v3/parse":
 		title := r.URL.Query().Get("title")
-		qid, qname, score := 5, "WEBDL-720p", 0
-		if strings.Contains(title, "1080p") {
-			qid, qname = 3, "WEBDL-1080p"
-		}
-		if strings.Contains(title, "GOOD") {
-			score = 50
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		qid, qname := qualityFor(title)
+		_ = enc.Encode(map[string]any{
 			"title":             title,
-			"parsedEpisodeInfo": map[string]any{"quality": map[string]any{"quality": map[string]any{"id": qid, "name": qname}, "revision": map[string]any{"version": 1}}},
+			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname)},
 			"series":            map[string]any{"id": 1, "title": "Show", "tvdbId": 42, "qualityProfileId": 1},
-			"episodes":          []any{map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2, "hasFile": true, "episodeFileId": 100}},
-			"customFormatScore": score,
+			"episodes":          []any{map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}},
+			"customFormatScore": scoreFor(title),
 		})
-	case r.URL.Path == "/api/v3/episodefile/100":
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": 100, "quality": map[string]any{"quality": map[string]any{"id": 5, "name": "WEBDL-720p"}, "revision": map[string]any{"version": 1}}, "customFormatScore": 0})
+	case strings.HasPrefix(r.URL.Path, "/api/v3/episodefile/"):
+		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/v3/episodefile/"))
+		qid, _ := qualityFor(f.fileQual)
+		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual), "customFormatScore": 0})
+	case r.URL.Path == "/api/v3/episode":
+		_ = enc.Encode([]any{map[string]any{"id": 10, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}})
 	case r.URL.Path == "/api/v3/qualityprofile/1":
-		_ = json.NewEncoder(w).Encode(testProfile())
+		_ = enc.Encode(f.profile)
 	case r.URL.Path == "/api/v3/release/push":
 		var body arr.PushRelease
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &body)
-		f.mu.Lock()
 		f.pushed = append(f.pushed, body.Title)
-		f.mu.Unlock()
 		_, _ = w.Write([]byte(`[{"approved":true,"rejections":[]}]`))
+	case r.URL.Path == "/api/v3/manualimport":
+		folder := r.URL.Query().Get("folder")
+		name := filepath.Base(folder)
+		qid, qname := qualityFor(name)
+		rej := []any{}
+		if f.rejection != "" {
+			rej = append(rej, map[string]any{"reason": f.rejection, "type": "permanent"})
+		}
+		_ = enc.Encode([]any{map[string]any{
+			"path": folder + "/ep.mkv", "name": "ep.mkv", "series": map[string]any{"id": 1},
+			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname),
+			"languages": []any{map[string]any{"id": 1, "name": "English"}}, "customFormatScore": scoreFor(name),
+			"rejections": rej,
+		}})
+	case r.URL.Path == "/api/v3/command" && r.Method == http.MethodPost:
+		var body struct {
+			Files      []arr.ImportFile `json:"files"`
+			ImportMode string           `json:"importMode"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.imports = append(f.imports, body.Files)
+		f.fileID++ // the import replaces the episode file
+		_, f.fileQual = qualityFor(body.Files[0].FolderName)
+		_ = enc.Encode(map[string]any{"id": 7, "status": "queued"})
+	case r.URL.Path == "/api/v3/command/7":
+		_ = enc.Encode(map[string]any{"id": 7, "status": "completed"})
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func setup(t *testing.T, rules config.Rules, tr *tracearr.Client) (*Engine, *fakeSonarr, *time.Time) {
+// fakeClient is an in-memory download client.
+type fakeClient struct {
+	mu      sync.Mutex
+	items   map[string]*download.Item
+	removed []string
+}
+
+func (c *fakeClient) Name() string     { return "qbit" }
+func (c *fakeClient) Protocol() string { return "torrent" }
+func (c *fakeClient) Add(_ context.Context, r download.Release) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id := "hash-" + r.Title
+	c.items[id] = &download.Item{ID: id, State: download.StateDownloading, ContentPath: "/downloads/improvearr/" + r.Title}
+	return id, nil
+}
+func (c *fakeClient) Status(_ context.Context, id string) (*download.Item, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if it, ok := c.items[id]; ok {
+		cp := *it
+		return &cp, nil
+	}
+	return nil, nil
+}
+func (c *fakeClient) Remove(_ context.Context, id string, _ bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.items, id)
+	c.removed = append(c.removed, id)
+	return nil
+}
+func (c *fakeClient) Ping(context.Context) error { return nil }
+func (c *fakeClient) MapPath(p, _ string) string {
+	return strings.Replace(p, "/downloads", "/data/downloads", 1)
+}
+func (c *fakeClient) finishAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, it := range c.items {
+		it.State, it.Progress = download.StateCompleted, 1
+	}
+}
+
+type harness struct {
+	e      *Engine
+	sonarr *fakeSonarr
+	client *fakeClient
+	now    *time.Time
+}
+
+func setup(t *testing.T, mode string, rules config.Rules, tr *tracearr.Client) *harness {
 	t.Helper()
-	fs := &fakeSonarr{}
+	fs := newFakeSonarr()
 	srv := httptest.NewServer(fs)
 	t.Cleanup(srv.Close)
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -72,114 +178,244 @@ func setup(t *testing.T, rules config.Rules, tr *tracearr.Client) (*Engine, *fak
 	}
 	t.Cleanup(func() { st.Close() })
 	if rules.Missing == "" {
-		rules.Missing = "passthrough"
+		rules.Missing = "ignore"
 	}
 	if rules.Playback.Scope == "" {
 		rules.Playback.Scope = "item"
 	}
+	if rules.Schedule.Gate == "" {
+		rules.Schedule.Gate = "import"
+	}
 	inst := &Instance{
-		Config: config.ArrInstance{Name: "sonarr", Rules: rules},
+		Config: config.ArrInstance{Name: "sonarr", Mode: mode, ImportMode: "auto", Rules: rules},
 		Client: arr.New("sonarr", arr.Sonarr, srv.URL, "k"),
 	}
-	e := New(st, []*Instance{inst}, tr, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	fc := &fakeClient{items: map[string]*download.Item{}}
+	e := New(st, []*Instance{inst}, []download.Client{fc}, tr, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	e.now = func() time.Time { return now }
-	return e, fs, &now
+	return &harness{e: e, sonarr: fs, client: fc, now: &now}
 }
 
-func submit(t *testing.T, e *Engine, title string) *store.Candidate {
+func (h *harness) submit(t *testing.T, title string) *store.Candidate {
 	t.Helper()
-	c, err := e.Submit(context.Background(), "sonarr", Release{Title: title, DownloadURL: "http://x/" + title, Indexer: "idx"})
+	c, err := h.e.Submit(context.Background(), "sonarr", Release{Title: title, DownloadURL: "http://x/" + title, Indexer: "idx"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c
 }
 
-func TestDelayPicksBestRelease(t *testing.T) {
-	ctx := context.Background()
-	e, fs, now := setup(t, config.Rules{Delay: config.Duration(2 * time.Hour)}, nil)
-
-	if c := submit(t, e, "Show.S01E02.1080p.WEB-DL"); c.Status != store.StatusHeld {
-		t.Fatalf("1080p should be held, got %s (%s)", c.Status, c.Reason)
+func (h *harness) get(t *testing.T, id int64) *store.Candidate {
+	t.Helper()
+	c, err := h.e.store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if c := submit(t, e, "Show.S01E02.720p.WEB-DL"); c.Status != store.StatusRejected {
-		t.Fatalf("same 720p should be rejected, got %s", c.Status)
-	}
-
-	*now = now.Add(time.Hour)
-	submit(t, e, "Show.S01E02.1080p.WEB-DL.GOOD") // better, joins the existing hold
-	e.Tick(ctx)
-	if len(fs.pushed) != 0 {
-		t.Fatal("nothing should be pushed before the delay elapses")
-	}
-
-	*now = now.Add(61 * time.Minute)
-	e.Tick(ctx)
-	if len(fs.pushed) != 1 || fs.pushed[0] != "Show.S01E02.1080p.WEB-DL.GOOD" {
-		t.Fatalf("expected the GOOD release to be pushed, got %v", fs.pushed)
-	}
-	held, _ := e.store.List(ctx, store.StatusSuperseded, 0)
-	if len(held) != 1 {
-		t.Fatalf("expected the other release superseded, got %d", len(held))
-	}
+	return c
 }
 
-func TestMaxUpgradesAndSchedule(t *testing.T) {
-	ctx := context.Background()
-	rules := config.Rules{
-		MaxUpgrades: 1,
-		Schedule:    config.Schedule{Timezone: "UTC", Windows: []config.Window{{Start: "02:00", End: "06:00"}}},
-	}
-	e, fs, now := setup(t, rules, nil)
-
-	submit(t, e, "Show.S01E02.1080p.WEB-DL")
-	e.Tick(ctx) // 12:00 is outside 02:00-06:00
-	if len(fs.pushed) != 0 {
-		t.Fatal("pushed outside schedule")
-	}
-	*now = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
-	e.Tick(ctx)
-	if len(fs.pushed) != 1 {
-		t.Fatalf("expected push inside schedule, got %v", fs.pushed)
-	}
-	// The fake still reports the old file, so this would be an upgrade again — but the limit is 1.
-	if c := submit(t, e, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
-		!strings.Contains(c.Reason, "limit") {
-		t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
-	}
-}
-
-func TestPlaybackGate(t *testing.T) {
-	ctx := context.Background()
-	watching := true
-	tsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func tracearrServer(t *testing.T, watching *bool) *tracearr.Client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer trr_pub_x" {
 			http.Error(w, "no", 401)
 			return
 		}
 		data := []any{}
-		if watching {
+		if *watching {
 			data = append(data, map[string]any{"username": "alice", "media_type": "episode", "show_title": "Show", "season_number": 1, "episode_number": 2})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 	}))
-	defer tsrv.Close()
-	tr := tracearr.New(tsrv.URL, "trr_pub_x", "", 0)
-	e, fs, _ := setup(t, config.Rules{Playback: config.Playback{Enabled: true, Scope: "item"}}, tr)
+	t.Cleanup(srv.Close)
+	return tracearr.New(srv.URL, "trr_pub_x", "", 0)
+}
 
-	c := submit(t, e, "Show.S01E02.1080p.WEB-DL")
-	e.Tick(ctx)
-	if len(fs.pushed) != 0 {
+// ---- import mode ----
+
+func TestImportModeFullLifecycle(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "import", config.Rules{
+		Delay:    config.Duration(time.Hour),
+		Playback: config.Playback{Enabled: true, Scope: "item"},
+	}, tracearrServer(t, &watching))
+	h.sonarr.profile.UpgradeAllowed = false // the whole point of import mode
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if c.Status != store.StatusHeld {
+		t.Fatalf("should be held with upgrades disabled in the profile, got %s (%s)", c.Status, c.Reason)
+	}
+	*h.now = h.now.Add(2 * time.Hour)
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloading || got.DownloadID == "" {
+		t.Fatalf("expected downloading, got %s (%s)", got.Status, got.Reason)
+	}
+
+	h.client.finishAll()
+	h.e.Tick(ctx) // completes, but alice is watching S01E02
+	got := h.get(t, c.ID)
+	if got.Status != store.StatusDownloaded || !strings.Contains(got.Reason, "alice") {
+		t.Fatalf("expected downloaded and waiting on playback, got %s (%s)", got.Status, got.Reason)
+	}
+	if got.DownloadPath != "/data/downloads/improvearr/Show.S01E02.1080p.WEB-DL" {
+		t.Fatalf("path mapping not applied: %s", got.DownloadPath)
+	}
+	if len(h.sonarr.imports) != 0 {
+		t.Fatal("imported while being watched")
+	}
+
+	watching = false
+	h.e.Tick(ctx) // starts the import and sees it complete
+	got = h.get(t, c.ID)
+	if got.Status != store.StatusImported {
+		t.Fatalf("expected imported, got %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.imports) != 1 || h.sonarr.imports[0][0].FolderName != "Show.S01E02.1080p.WEB-DL" ||
+		h.sonarr.imports[0][0].SeriesID != 1 || h.sonarr.imports[0][0].EpisodeIDs[0] != 10 {
+		t.Fatalf("unexpected import command: %+v", h.sonarr.imports)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 1 {
+		t.Fatalf("expected 1 recorded upgrade, got %d", n)
+	}
+	if len(h.client.removed) != 0 {
+		t.Fatal("torrent should keep seeding after a copy import")
+	}
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatal("import mode must not use release/push")
+	}
+}
+
+func TestImportModeRejectedByPreview(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	h.sonarr.rejection = "Sample"
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	got := h.get(t, c.ID)
+	if got.Status != store.StatusRejected || !strings.Contains(got.Reason, "Sample") {
+		t.Fatalf("expected rejection from preview, got %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.imports) != 0 || len(h.client.removed) != 1 {
+		t.Fatalf("expected no import and the download removed (imports=%d removed=%d)", len(h.sonarr.imports), len(h.client.removed))
+	}
+}
+
+func TestImportScheduleAndForce(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{
+		Schedule: config.Schedule{Gate: "import", Timezone: "UTC", Windows: []config.Window{{Start: "02:00", End: "06:00"}}},
+	}, nil)
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx) // gate is import-only, so the download starts at 12:00
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloaded || !strings.Contains(got.Reason, "schedule") {
+		t.Fatalf("expected download done but import waiting on schedule, got %s (%s)", got.Status, got.Reason)
+	}
+	if _, err := h.e.Force(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get(t, c.ID); got.Status != store.StatusImported {
+		t.Fatalf("force should import immediately, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestBusyGroupWaits(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	first := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx) // downloading
+	second := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD")
+	h.e.Tick(ctx)
+	if got := h.get(t, second.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "in flight") {
+		t.Fatalf("second release should wait for the first, got %s (%s)", got.Status, got.Reason)
+	}
+	h.client.finishAll()
+	h.e.Tick(ctx) // first imports; second is then re-evaluated against the new 1080p file and grabbed
+	if got := h.get(t, first.ID); got.Status != store.StatusImported {
+		t.Fatalf("first should be imported, got %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.get(t, second.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("GOOD (+50 score) should now be downloading, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// ---- push mode ----
+
+func TestPushDelayPicksBestRelease(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "push", config.Rules{Delay: config.Duration(2 * time.Hour)}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+
+	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL"); c.Status != store.StatusHeld {
+		t.Fatalf("1080p should be held, got %s (%s)", c.Status, c.Reason)
+	}
+	if c := h.submit(t, "Show.S01E02.720p.WEB-DL"); c.Status != store.StatusRejected {
+		t.Fatalf("same 720p should be rejected, got %s", c.Status)
+	}
+	*h.now = h.now.Add(time.Hour)
+	h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD") // better, joins the existing hold
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatal("nothing should be pushed before the delay elapses")
+	}
+	*h.now = h.now.Add(61 * time.Minute)
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 1 || h.sonarr.pushed[0] != "Show.S01E02.1080p.WEB-DL.GOOD" {
+		t.Fatalf("expected the GOOD release to be pushed, got %v", h.sonarr.pushed)
+	}
+	sup, _ := h.e.store.List(ctx, []store.Status{store.StatusSuperseded}, 0)
+	if len(sup) != 1 {
+		t.Fatalf("expected the other release superseded, got %d", len(sup))
+	}
+}
+
+func TestPushMaxUpgradesAndSchedule(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "push", config.Rules{
+		MaxUpgrades: 1,
+		Schedule:    config.Schedule{Gate: "import", Timezone: "UTC", Windows: []config.Window{{Start: "02:00", End: "06:00"}}},
+	}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+
+	h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx) // 12:00 is outside 02:00-06:00
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatal("pushed outside schedule")
+	}
+	*h.now = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 1 {
+		t.Fatalf("expected push inside schedule, got %v", h.sonarr.pushed)
+	}
+	// The fake still reports the old file, so this is an upgrade again, but the limit is 1.
+	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
+		!strings.Contains(c.Reason, "limit") {
+		t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+	}
+}
+
+func TestPushPlaybackGate(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "push", config.Rules{Playback: config.Playback{Enabled: true, Scope: "item"}}, tracearrServer(t, &watching))
+	h.sonarr.profile.UpgradeAllowed = true
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 0 {
 		t.Fatal("pushed while being watched")
 	}
-	got, _ := e.store.Get(ctx, c.ID)
-	if !strings.Contains(got.Reason, "alice") {
+	if got := h.get(t, c.ID); !strings.Contains(got.Reason, "alice") {
 		t.Fatalf("reason should mention the viewer, got %q", got.Reason)
 	}
 	watching = false
-	e.Tick(ctx)
-	if len(fs.pushed) != 1 {
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 1 {
 		t.Fatal("expected push once playback stopped")
 	}
 }

@@ -8,7 +8,17 @@ declare global {
 // VITE_API_KEY in web/.env.local instead.
 const apiKey = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
 
-export type Status = 'held' | 'pushed' | 'rejected' | 'superseded' | 'expired' | 'failed'
+export type Status =
+  | 'held'
+  | 'downloading'
+  | 'downloaded'
+  | 'importing'
+  | 'imported'
+  | 'pushed'
+  | 'rejected'
+  | 'superseded'
+  | 'expired'
+  | 'failed'
 
 export interface Candidate {
   id: number
@@ -29,12 +39,24 @@ export interface Candidate {
   firstSeen: string
   holdUntil: string
   decidedAt?: string
+  downloadClient?: string
+  progress: number
+  stageAt: string
 }
 
 export interface StatusResponse {
   version: string
   counts: Partial<Record<Status, number>>
-  instances: { name: string; kind: string; ok: boolean; error?: string }[]
+  instances: Service[]
+  downloadClients: Service[] | null
+}
+
+export interface Service {
+  name: string
+  kind: string
+  mode?: string
+  ok: boolean
+  error?: string
 }
 
 async function req<T>(method: string, path: string): Promise<T> {
@@ -48,9 +70,9 @@ async function req<T>(method: string, path: string): Promise<T> {
 
 export const api = {
   status: () => req<StatusResponse>('GET', '/api/v1/status'),
-  candidates: (status?: Status) =>
-    req<Candidate[]>('GET', `/api/v1/candidates${status ? `?status=${status}` : ''}`),
-  push: (id: number) => req<Candidate>('POST', `/api/v1/candidates/${id}/push`),
+  candidates: (statuses?: Status[]) =>
+    req<Candidate[]>('GET', `/api/v1/candidates${statuses?.length ? `?status=${statuses.join(',')}` : ''}`),
+  force: (id: number) => req<Candidate>('POST', `/api/v1/candidates/${id}/force`),
   reject: (id: number) => req<void>('POST', `/api/v1/candidates/${id}/reject`),
   config: () => req<unknown>('GET', '/api/v1/config'),
 }

@@ -1,0 +1,141 @@
+package engine
+
+import (
+	"context"
+	"strings"
+
+	"github.com/Retalak/improvearr/internal/arr"
+	"github.com/Retalak/improvearr/internal/download"
+	"github.com/Retalak/improvearr/internal/store"
+)
+
+// processGroup handles a group of held releases for the same item(s) whose delay has elapsed.
+func (e *Engine) processGroup(ctx context.Context, group string) error {
+	held, err := e.store.Held(ctx, group)
+	if err != nil || len(held) == 0 {
+		return err
+	}
+	inst, ok := e.instances[held[0].Instance]
+	if !ok {
+		for _, c := range held {
+			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, "instance no longer configured")
+		}
+		return nil
+	}
+	if busy, err := e.store.GroupBusy(ctx, group); err != nil {
+		return err
+	} else if busy {
+		// Wait for the in-flight release to finish; these are re-evaluated against the result.
+		return e.store.SetGroupReason(ctx, group, "waiting: another release for this item is in flight")
+	}
+
+	missing := strings.HasPrefix(group, "missing:")
+	rules := inst.Config.Rules
+	now := e.now()
+
+	if !missing {
+		if rules.MaxHold > 0 && now.After(held[0].HoldUntil.Add(rules.MaxHold.D())) {
+			for _, c := range held {
+				_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
+			}
+			return nil
+		}
+		// In import mode only the download is gated here; schedule/playback for the
+		// import itself are checked once the download finishes. In push mode the
+		// push *is* the import trigger, so every gate applies now.
+		scheduleGated := rules.Schedule.GatesDownload() || (!inst.importMode() && rules.Schedule.GatesImport())
+		if scheduleGated && !rules.Schedule.Allows(now) {
+			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule")
+		}
+		if !inst.importMode() && rules.Playback.Enabled && e.tracearr != nil {
+			watching, who, err := e.isPlaying(ctx, inst, &held[0])
+			if err != nil {
+				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error())
+			}
+			if watching {
+				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who)
+			}
+		}
+	}
+
+	for i := range held {
+		done, err := e.grab(ctx, inst, &held[i], missing)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+	return nil
+}
+
+// grab re-validates one held candidate and starts it: a download in import
+// mode, or a push in push mode (and always for missing passthrough). It returns
+// true once the candidate is on its way, so the rest of its group is superseded.
+func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) (bool, error) {
+	if !missing {
+		// Library state may have changed while we were holding.
+		ev, err := e.evaluate(ctx, inst, c.Title)
+		if err != nil {
+			c.Status, c.Reason = store.StatusFailed, err.Error()
+			return false, e.store.Save(ctx, c)
+		}
+		if !ev.ok {
+			c.Status, c.Reason = store.StatusRejected, "no longer an upgrade: "+ev.reason
+			return false, e.store.Save(ctx, c)
+		}
+	}
+	if missing || !inst.importMode() {
+		return e.push(ctx, inst, c, missing)
+	}
+
+	client := e.clientFor(inst, c.Protocol)
+	if client == nil {
+		c.Status, c.Reason = store.StatusFailed, "no download client configured for "+c.Protocol
+		return false, e.store.Save(ctx, c)
+	}
+	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
+	if err != nil {
+		c.Status, c.Reason = store.StatusFailed, "sending to "+client.Name()+": "+err.Error()
+		return false, e.store.Save(ctx, c)
+	}
+	c.Status, c.Reason = store.StatusDownloading, "downloading via "+client.Name()
+	c.DownloadClient, c.DownloadID, c.StageAt, c.Progress = client.Name(), id, e.now(), 0
+	if err := e.store.Save(ctx, c); err != nil {
+		return true, err
+	}
+	e.log.Info("download started", "instance", inst.Config.Name, "title", c.Title, "client", client.Name())
+	return true, e.store.SupersedeGroup(ctx, c.GroupKey, c.ID)
+}
+
+// push hands a release to the *arr's /release/push endpoint.
+func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) (bool, error) {
+	res, err := inst.Client.Push(ctx, arr.PushRelease{
+		Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL, Protocol: c.Protocol,
+		Indexer: c.Indexer, PublishDate: c.PublishDate, Size: c.Size,
+		DownloadClientID: inst.Config.DownloadClientID,
+	})
+	if err != nil {
+		c.Status, c.Reason = store.StatusFailed, err.Error()
+		return false, e.store.Save(ctx, c)
+	}
+	if !res.Approved {
+		c.Status, c.Reason = store.StatusRejected, inst.Config.Name+" rejected: "+strings.Join(res.Rejections, "; ")
+		return false, e.store.Save(ctx, c)
+	}
+	c.Status, c.Reason = store.StatusPushed, "pushed to "+inst.Config.Name
+	if err := e.store.Save(ctx, c); err != nil {
+		return true, err
+	}
+	if err := e.store.SupersedeGroup(ctx, c.GroupKey, c.ID); err != nil {
+		return true, err
+	}
+	if !missing {
+		if err := e.store.RecordUpgrade(ctx, inst.Config.Name, c.ItemIDs, c.ID); err != nil {
+			return true, err
+		}
+	}
+	e.log.Info("release pushed", "instance", inst.Config.Name, "title", c.Title)
+	return true, nil
+}

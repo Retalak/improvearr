@@ -10,7 +10,7 @@ func TestScheduleAllows(t *testing.T) {
 		{Days: []string{"fri"}, Start: "23:00", End: "02:00"},
 		{Start: "09:00", End: "10:00"},
 	}}
-	if err := (Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, Schedule: s}).Validate(); err != nil {
+	if err := (Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, Schedule: Schedule{Gate: "import", Timezone: s.Timezone, Windows: s.Windows}}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	at := func(s string) time.Time {

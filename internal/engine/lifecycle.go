@@ -1,0 +1,326 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Retalak/improvearr/internal/arr"
+	"github.com/Retalak/improvearr/internal/download"
+	"github.com/Retalak/improvearr/internal/store"
+)
+
+// How long a finished download may show no importable files (e.g. path mapping
+// not visible yet) before it is failed.
+const noFilesGrace = 30 * time.Minute
+
+// importPlan is what improvearr asked the *arr to import, kept to verify the result.
+type importPlan struct {
+	Files    []arr.ImportFile `json:"files"`
+	Previous map[int]int      `json:"previous"` // item ID -> file ID before the import (0 = none)
+	Upgrades []int            `json:"upgrades"` // item IDs that had a file (count toward max_upgrades)
+	Skipped  []string         `json:"skipped,omitempty"`
+}
+
+// advance moves an in-flight candidate along: downloading -> downloaded ->
+// importing -> imported. force skips the schedule and playback gates.
+func (e *Engine) advance(ctx context.Context, c *store.Candidate, force bool) error {
+	inst, ok := e.instances[c.Instance]
+	if !ok {
+		c.Status, c.Reason = store.StatusFailed, "instance no longer configured"
+		return e.store.Save(ctx, c)
+	}
+	switch c.Status {
+	case store.StatusDownloading:
+		if err := e.checkDownload(ctx, inst, c); err != nil || c.Status != store.StatusDownloaded {
+			return err
+		}
+		fallthrough
+	case store.StatusDownloaded:
+		if err := e.startImport(ctx, inst, c, force); err != nil || c.Status != store.StatusImporting {
+			return err
+		}
+		fallthrough
+	case store.StatusImporting:
+		return e.checkImport(ctx, inst, c)
+	}
+	return nil
+}
+
+func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Candidate) error {
+	client := e.clients[c.DownloadClient]
+	if client == nil {
+		c.Status, c.Reason = store.StatusFailed, "download client "+c.DownloadClient+" no longer configured"
+		return e.store.Save(ctx, c)
+	}
+	item, err := client.Status(ctx, c.DownloadID)
+	if err != nil {
+		c.Reason = "download client error: " + err.Error()
+		return e.store.Save(ctx, c)
+	}
+	switch {
+	case item == nil:
+		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
+	case item.State == download.StateFailed:
+		return e.fail(ctx, inst, c, "download failed: "+item.Message, true)
+	case item.State == download.StateCompleted:
+		c.Status, c.Progress, c.StageAt = store.StatusDownloaded, 1, e.now()
+		c.DownloadPath = client.MapPath(item.ContentPath, inst.Config.Name)
+		c.Reason = "downloaded; waiting to import"
+		return e.store.Save(ctx, c)
+	}
+	c.Progress = item.Progress
+	c.Reason = fmt.Sprintf("downloading via %s (%.0f%%)", client.Name(), item.Progress*100)
+	if item.Message != "" && item.Progress >= 1 {
+		c.Reason = fmt.Sprintf("post-processing in %s: %s", client.Name(), item.Message)
+	}
+	if t := inst.Config.Rules.DownloadTimeout.D(); t > 0 && e.now().Sub(c.StageAt) > t {
+		return e.fail(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
+	}
+	return e.store.Save(ctx, c)
+}
+
+// startImport applies the import gates, checks the files with the *arr's
+// manual-import preview and improvearr's own rules, then starts the import.
+func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candidate, force bool) error {
+	rules := inst.Config.Rules
+	wait := func(reason string) error {
+		c.Reason = "waiting: " + reason
+		return e.store.Save(ctx, c)
+	}
+	if !force {
+		if rules.Schedule.GatesImport() && !rules.Schedule.Allows(e.now()) {
+			return wait("outside the allowed import schedule")
+		}
+		if rules.Playback.Enabled && e.tracearr != nil {
+			watching, who, err := e.isPlaying(ctx, inst, c)
+			if err != nil {
+				return wait("tracearr unavailable: " + err.Error())
+			}
+			if watching {
+				return wait("currently being watched by " + who)
+			}
+		}
+	}
+
+	ac := inst.Client
+	preview, err := ac.ManualImportPreview(ctx, c.DownloadPath)
+	if err != nil {
+		return wait(inst.Config.Name + " could not read the download: " + err.Error())
+	}
+	if len(preview) == 0 {
+		if e.now().Sub(c.StageAt) > noFilesGrace {
+			return e.fail(ctx, inst, c, fmt.Sprintf("%s found no importable files at %s (check path_mappings)",
+				inst.Config.Name, c.DownloadPath), false)
+		}
+		return wait(fmt.Sprintf("%s sees no files at %s yet", inst.Config.Name, c.DownloadPath))
+	}
+
+	parsed, err := ac.Parse(ctx, c.Title)
+	if err != nil {
+		return wait("parsing release: " + err.Error())
+	}
+	if parsed.Media == nil {
+		return e.fail(ctx, inst, c, "release no longer matches anything in "+inst.Config.Name, false)
+	}
+	profile, err := ac.QualityProfile(ctx, parsed.Media.QualityProfileID)
+	if err != nil {
+		return wait("loading quality profile: " + err.Error())
+	}
+	var ids []int
+	for _, it := range preview {
+		ids = append(ids, it.ItemIDs()...)
+	}
+	current, err := ac.CurrentFiles(ctx, ids)
+	if err != nil {
+		return wait("loading current files: " + err.Error())
+	}
+
+	plan := importPlan{Previous: map[int]int{}}
+	files := map[int]*arr.MediaFile{}
+	for _, it := range preview {
+		name := it.Name
+		if name == "" {
+			name = it.Path
+		}
+		if it.MediaID() != parsed.Media.ID {
+			plan.Skipped = append(plan.Skipped, name+": matched a different "+mediaNoun(ac.Kind))
+			continue
+		}
+		if len(it.Rejections) > 0 {
+			for _, r := range it.Rejections {
+				if r.Temporary() {
+					return wait(inst.Config.Name + ": " + r.Reason)
+				}
+			}
+			plan.Skipped = append(plan.Skipped, name+": "+it.Rejections[0].Reason)
+			continue
+		}
+		itemIDs := it.ItemIDs()
+		if len(itemIDs) == 0 {
+			plan.Skipped = append(plan.Skipped, name+": no episodes matched")
+			continue
+		}
+		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore}
+		ok := true
+		for _, id := range itemIDs {
+			fid := current[id]
+			if fid == 0 {
+				continue // nothing to replace; importing fills a gap
+			}
+			f, seen := files[fid]
+			if !seen {
+				if f, err = ac.FileByID(ctx, fid); err != nil {
+					return wait("loading current file: " + err.Error())
+				}
+				files[fid] = f
+			}
+			if v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst)); !v.Upgrade {
+				plan.Skipped, ok = append(plan.Skipped, name+": "+v.Reason), false
+				break
+			}
+			if reason, err := e.limitReached(ctx, inst, id); err != nil {
+				return err
+			} else if reason != "" {
+				plan.Skipped, ok = append(plan.Skipped, name+": "+reason), false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		plan.Files = append(plan.Files, ac.FileFromPreview(it, c.Title))
+		for _, id := range itemIDs {
+			plan.Previous[id] = current[id]
+			if current[id] != 0 {
+				plan.Upgrades = append(plan.Upgrades, id)
+			}
+		}
+	}
+
+	if len(plan.Files) == 0 {
+		e.removeDownload(ctx, c, true)
+		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
+		return e.store.Save(ctx, c)
+	}
+
+	cmdID, err := ac.ManualImport(ctx, plan.Files, e.importMode(inst, c))
+	if err != nil {
+		return wait("starting import: " + err.Error())
+	}
+	raw, _ := json.Marshal(plan)
+	c.Status, c.CommandID, c.ImportPlan, c.StageAt = store.StatusImporting, cmdID, string(raw), e.now()
+	c.Reason = fmt.Sprintf("importing %d file(s) into %s", len(plan.Files), inst.Config.Name)
+	if len(plan.Skipped) > 0 {
+		c.Reason += fmt.Sprintf(" (skipped %d)", len(plan.Skipped))
+	}
+	e.log.Info("import started", "instance", inst.Config.Name, "title", c.Title, "files", len(plan.Files))
+	return e.store.Save(ctx, c)
+}
+
+func (e *Engine) importMode(inst *Instance, c *store.Candidate) string {
+	if m := inst.Config.ImportMode; m != "auto" {
+		return m
+	}
+	if c.Protocol == "usenet" {
+		return "move"
+	}
+	return "copy" // the *arr hardlinks when "Use Hardlinks instead of Copy" is on; torrents keep seeding
+}
+
+// checkImport waits for the ManualImport command and verifies the files were replaced.
+func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candidate) error {
+	status, msg, err := inst.Client.CommandStatus(ctx, c.CommandID)
+	if err != nil {
+		c.Reason = "checking import: " + err.Error()
+		return e.store.Save(ctx, c)
+	}
+	switch status {
+	case "queued", "started":
+		return nil
+	case "completed":
+	default:
+		return e.fail(ctx, inst, c, fmt.Sprintf("import %s in %s: %s", status, inst.Config.Name, msg), false)
+	}
+
+	var plan importPlan
+	if err := json.Unmarshal([]byte(c.ImportPlan), &plan); err != nil {
+		return e.fail(ctx, inst, c, "corrupt import plan: "+err.Error(), false)
+	}
+	ids := make([]int, 0, len(plan.Previous))
+	for id := range plan.Previous {
+		ids = append(ids, id)
+	}
+	after, err := inst.Client.CurrentFiles(ctx, ids)
+	if err != nil {
+		c.Reason = "verifying import: " + err.Error()
+		return e.store.Save(ctx, c)
+	}
+	imported := map[int]bool{}
+	for _, id := range ids {
+		if after[id] != 0 && after[id] != plan.Previous[id] {
+			imported[id] = true
+		}
+	}
+	if len(imported) == 0 {
+		return e.fail(ctx, inst, c, "import finished but no files were replaced; check the "+inst.Config.Name+" logs", false)
+	}
+	var counted []int
+	for _, id := range plan.Upgrades {
+		if imported[id] {
+			counted = append(counted, id)
+		}
+	}
+	if err := e.store.RecordUpgrade(ctx, inst.Config.Name, counted, c.ID); err != nil {
+		return err
+	}
+	c.Status = store.StatusImported
+	c.Reason = fmt.Sprintf("imported into %s (%d of %d items replaced)", inst.Config.Name, len(imported), len(ids))
+	e.cleanupAfterImport(ctx, inst, c)
+	e.log.Info("import finished", "instance", inst.Config.Name, "title", c.Title, "items", len(imported))
+	return e.store.Save(ctx, c)
+}
+
+func (e *Engine) cleanupAfterImport(ctx context.Context, inst *Instance, c *store.Candidate) {
+	mode := e.importMode(inst, c)
+	switch {
+	case c.Protocol == "usenet":
+		e.removeDownload(ctx, c, true) // job folder is leftovers once imported
+	case mode == "move":
+		e.removeDownload(ctx, c, false) // the *arr moved the data away; drop the torrent
+	case inst.Config.Rules.RemoveAfterImport:
+		e.removeDownload(ctx, c, true) // hardlink/copy remains in the library
+	}
+}
+
+// fail marks a candidate failed, optionally blocklisting the release and removing its data.
+func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, reason string, block bool) error {
+	if block {
+		if err := e.store.Block(ctx, inst.Config.Name, c.Title, reason); err != nil {
+			return err
+		}
+		e.removeDownload(ctx, c, true)
+	}
+	c.Status, c.Reason = store.StatusFailed, reason
+	e.log.Warn("release failed", "instance", inst.Config.Name, "title", c.Title, "reason", reason)
+	return e.store.Save(ctx, c)
+}
+
+func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteData bool) {
+	client := e.clients[c.DownloadClient]
+	if client == nil || c.DownloadID == "" {
+		return
+	}
+	if err := client.Remove(ctx, c.DownloadID, deleteData); err != nil {
+		e.log.Warn("removing download", "client", client.Name(), "title", c.Title, "err", err)
+	}
+}
+
+func mediaNoun(k arr.Kind) string {
+	if k == arr.Radarr {
+		return "movie"
+	}
+	return "series"
+}

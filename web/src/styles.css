@@ -24,6 +24,10 @@ nav button.active { background: var(--accent); color: #fff; }
 .badge { background: rgba(255,255,255,.15); border-radius: 10px; padding: 0 7px; font-size: 12px; }
 .instances { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .instances small { color: var(--muted); }
+.instances h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 2px; font-weight: 600; }
+.hint { color: var(--muted); margin: 0 0 14px; }
+.progress { width: 90px; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
+.progress div { height: 100%; background: var(--accent); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
 footer { margin-top: auto; color: var(--muted); font-size: 12px; }
@@ -34,10 +38,12 @@ th { color: var(--muted); font-weight: 500; }
 td.title { word-break: break-all; max-width: 420px; }
 .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .actions { white-space: nowrap; }
-.actions button { background: var(--accent); color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; margin-right: 4px; cursor: pointer; }
+.status { white-space: nowrap; }
+.actions button { white-space: nowrap; background: var(--accent); color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; margin-right: 4px; cursor: pointer; }
 .actions button.danger { background: var(--bad); }
 .status { padding: 1px 6px; border-radius: 3px; font-size: 12px; background: var(--border); }
-.status.pushed { background: var(--ok); } .status.held { background: var(--accent); }
+.status.pushed, .status.imported { background: var(--ok); } .status.held { background: var(--accent); }
+.status.downloading, .status.downloaded, .status.importing { background: #7a5af5; }
 .status.rejected, .status.failed { background: var(--bad); } .status.expired { background: var(--warn); }
 .error { background: var(--bad); color: #fff; padding: 10px; border-radius: 4px; margin-bottom: 12px; }
 .empty { color: var(--muted); }
