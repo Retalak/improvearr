@@ -1,0 +1,105 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Retalak/improvearr/internal/activity"
+)
+
+// connectionTimeout bounds each connection check, so an unreachable host
+// cannot hold up the tick for long.
+const connectionTimeout = 15 * time.Second
+
+// service is something improvearr connects to.
+type service struct {
+	name string // e.g. "sonarr (sonarr)", "qbittorrent (download client)"
+	ping func(context.Context) error
+}
+
+func (e *Engine) services() []service {
+	var out []service
+	for _, in := range e.instances {
+		out = append(out, service{name: in.Config.Name + " (" + string(in.Client.Kind) + ")", ping: in.Client.Ping})
+	}
+	for _, c := range e.clientSeq {
+		out = append(out, service{name: c.Name() + " (download client)", ping: c.Ping})
+	}
+	if e.tracearr != nil {
+		out = append(out, service{name: "Tracearr", ping: func(ctx context.Context) error {
+			_, err := e.tracearr.Streams(ctx)
+			return err
+		}})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
+}
+
+// CheckConnections connects to every Sonarr/Radarr instance, download client
+// and Tracearr, and writes each failure to the activity log as it occurs (on
+// every check while a service stays down), so connection and login problems
+// show up even when nothing is downloading or importing. Recoveries, and the
+// first successful check after start-up, are logged as INFO.
+func (e *Engine) CheckConnections(ctx context.Context) {
+	svcs := e.services()
+	errs := make([]error, len(svcs))
+	var wg sync.WaitGroup
+	for i, s := range svcs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, connectionTimeout)
+			defer cancel()
+			errs[i] = s.ping(cctx)
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return // shutting down
+	}
+
+	e.healthMu.Lock()
+	defer e.healthMu.Unlock()
+	first := e.health == nil
+	if first {
+		e.health = map[string]bool{}
+	}
+	var connected []string
+	for i, s := range svcs {
+		err := errs[i]
+		wasDown, seen := e.health[s.name]
+		e.health[s.name] = err != nil
+		switch {
+		case err != nil:
+			e.log.Warn("connection check failed", "service", s.name, "err", err)
+			e.act.Errorf("%s", connectionError(s.name, err))
+		case first || !seen:
+			connected = append(connected, s.name)
+		case wasDown:
+			e.act.Printf(activity.Info, "connected to %s again", s.name)
+		}
+	}
+	if len(connected) > 0 {
+		e.act.Printf(activity.Info, "connected to %s", strings.Join(connected, ", "))
+	}
+}
+
+// connectionError says whether a failure was reaching the service at all, a
+// login problem, or an error from the service itself.
+func connectionError(name string, err error) string {
+	msg := err.Error()
+	var uerr *url.Error
+	switch {
+	case strings.Contains(msg, "login failed"):
+		return "login to " + name + " failed: " + msg
+	case errors.As(err, &uerr), errors.Is(err, context.DeadlineExceeded):
+		return "cannot connect to " + name + ": " + msg
+	default:
+		return name + " returned an error: " + msg
+	}
+}

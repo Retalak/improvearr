@@ -38,6 +38,9 @@ func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("sabnzbd %s: %s: login failed, check the api_key", q.Get("mode"), resp.Status)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("sabnzbd %s: %s", q.Get("mode"), resp.Status)
 	}
@@ -50,6 +53,9 @@ func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
 		Error  string `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+		if strings.Contains(strings.ToLower(e.Error), "api key") {
+			return fmt.Errorf("sabnzbd %s: login failed, check the api_key: %s", q.Get("mode"), e.Error)
+		}
 		return fmt.Errorf("sabnzbd %s: %s", q.Get("mode"), e.Error)
 	}
 	if out == nil {

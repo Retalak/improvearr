@@ -77,6 +77,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return err
 	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%s %s %s: %s: login failed, check the api_key", c.Kind, method, path, resp.Status)
+	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("%s %s %s: %s: %s", c.Kind, method, path, resp.Status, truncate(string(data), 300))
 	}

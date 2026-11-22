@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -62,6 +63,8 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
 	switch {
+	case r.URL.Path == "/api/v3/system/status":
+		_ = enc.Encode(map[string]any{"version": "4.0.0"})
 	case r.URL.Path == "/api/v3/parse":
 		title := r.URL.Query().Get("title")
 		qid, qname := qualityFor(title)
@@ -122,6 +125,7 @@ type fakeClient struct {
 	mu      sync.Mutex
 	items   map[string]*download.Item
 	removed []string
+	pingErr error
 }
 
 func (c *fakeClient) Name() string     { return "qbit" }
@@ -149,7 +153,7 @@ func (c *fakeClient) Remove(_ context.Context, id string, _ bool) error {
 	c.removed = append(c.removed, id)
 	return nil
 }
-func (c *fakeClient) Ping(context.Context) error { return nil }
+func (c *fakeClient) Ping(context.Context) error { c.mu.Lock(); defer c.mu.Unlock(); return c.pingErr }
 func (c *fakeClient) MapPath(p, _ string) string {
 	return strings.Replace(p, "/downloads", "/data/downloads", 1)
 }
@@ -586,5 +590,61 @@ func TestActivityLog(t *testing.T) {
 		if !strings.HasPrefix(got[i], w+" sonarr: Show S01E02 — Show.S01E02.1080p.WEB-DL") {
 			t.Fatalf("entry %d: want %s, got:\n%s", i, w, strings.Join(got, "\n"))
 		}
+	}
+}
+
+// Connection and login failures are logged on every check, even with nothing in flight.
+func TestCheckConnectionsLogsFailures(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	act, err := activity.Open(activity.Options{Path: filepath.Join(t.TempDir(), "activity.log")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer act.Close()
+	h.e.SetActivity(act)
+
+	// A Radarr that rejects the API key, and a Tracearr nobody is listening on.
+	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+	}))
+	defer radarr.Close()
+	h.e.instances["radarr"] = &Instance{Config: config.ArrInstance{Name: "radarr"}, Client: arr.New("radarr", arr.Radarr, radarr.URL, "bad")}
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	h.e.tracearr = tracearr.New(down.URL, "trr_pub_x", "", 0)
+	h.client.pingErr = errors.New("qbittorrent login failed (check the username and password): 200 OK Fails.")
+
+	lines := func() []string {
+		var out []string
+		for _, e := range act.Recent(0) {
+			out = append(out, string(e.Category)+" "+e.Message)
+		}
+		return out
+	}
+	h.e.CheckConnections(ctx)
+	got := lines()
+	want := []string{ // services are checked in name order
+		"ERROR cannot connect to Tracearr: ",
+		"ERROR login to qbit (download client) failed: qbittorrent login failed",
+		"ERROR login to radarr (radarr) failed: radarr GET /api/v3/system/status: 401 Unauthorized: login failed, check the api_key",
+		"INFO connected to sonarr (sonarr)",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got:\n%s", strings.Join(got, "\n"))
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			t.Fatalf("line %d: want prefix %q, got:\n%s", i, want[i], strings.Join(got, "\n"))
+		}
+	}
+
+	// Still down: logged again. qbit back: logged as recovered.
+	h.client.pingErr = nil
+	h.e.CheckConnections(ctx)
+	got = lines()[len(want):]
+	if len(got) != 3 || !strings.HasPrefix(got[0], "ERROR cannot connect to Tracearr") ||
+		got[1] != "INFO connected to qbit (download client) again" || !strings.HasPrefix(got[2], "ERROR login to radarr") {
+		t.Fatalf("second check:\n%s", strings.Join(got, "\n"))
 	}
 }
