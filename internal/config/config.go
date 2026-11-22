@@ -21,6 +21,8 @@ type Config struct {
 	Radarr   []ArrInstance `yaml:"radarr" json:"radarr"`
 	Prowlarr *Prowlarr     `yaml:"prowlarr" json:"prowlarr,omitempty"`
 	Tracearr *Tracearr     `yaml:"tracearr" json:"tracearr,omitempty"`
+	// DownloadClients are used in "import" mode. Give them a category the *arrs do not watch.
+	DownloadClients []DownloadClient `yaml:"download_clients" json:"download_clients"`
 	// Rules are the global upgrade rules. Each instance may override any field.
 	Rules Rules `yaml:"rules" json:"rules"`
 	// Interval at which held candidates are re-checked.
@@ -42,12 +44,42 @@ type ArrInstance struct {
 	Name   string `yaml:"name" json:"name"`
 	URL    string `yaml:"url" json:"url"`
 	APIKey string `yaml:"api_key" json:"-"`
-	// DownloadClientID optionally forces the download client used for pushes.
+	// Mode is how upgrades reach the *arr:
+	//   import (default): improvearr downloads to its own category, then triggers a
+	//          manual import when the rules allow. Lets you turn "Upgrades Allowed"
+	//          off in the quality profile, and gates the import itself.
+	//   push:  hand the release to the *arr's /release/push (needs upgrades allowed).
+	Mode string `yaml:"mode" json:"mode"`
+	// ImportMode for manual imports: auto (copy/hardlink torrents, move usenet), copy or move.
+	ImportMode string `yaml:"import_mode" json:"import_mode"`
+	// TorrentClient / UsenetClient pick download clients by name (default: first of that kind).
+	TorrentClient string `yaml:"torrent_client" json:"torrent_client,omitempty"`
+	UsenetClient  string `yaml:"usenet_client" json:"usenet_client,omitempty"`
+	// DownloadClientID optionally forces the *arr's download client in push mode.
 	DownloadClientID int `yaml:"download_client_id" json:"download_client_id,omitempty"`
 
 	// Rules is the effective rule set (global rules with per-instance overrides applied).
 	Rules     Rules     `yaml:"-" json:"rules"`
 	RulesNode yaml.Node `yaml:"rules" json:"-"`
+}
+
+type DownloadClient struct {
+	Name     string `yaml:"name" json:"name"`
+	Type     string `yaml:"type" json:"type"` // qbittorrent | sabnzbd
+	URL      string `yaml:"url" json:"url"`
+	Username string `yaml:"username" json:"username,omitempty"`
+	Password string `yaml:"password" json:"-"`
+	APIKey   string `yaml:"api_key" json:"-"`
+	// Category must NOT be one Sonarr/Radarr watch, so they never auto-import it.
+	Category     string        `yaml:"category" json:"category"`
+	PathMappings []PathMapping `yaml:"path_mappings" json:"path_mappings,omitempty"`
+}
+
+// PathMapping translates a download client path into the path an *arr sees.
+type PathMapping struct {
+	From     string `yaml:"from" json:"from"`
+	To       string `yaml:"to" json:"to"`
+	Instance string `yaml:"instance" json:"instance,omitempty"` // optional: only for this *arr instance
 }
 
 type Prowlarr struct {
@@ -78,16 +110,24 @@ type Rules struct {
 	// MinFormatScoreGain requires a custom-format-only upgrade to beat the current
 	// file's score by at least this much (on top of the profile's minUpgradeFormatScore).
 	MinFormatScoreGain int `yaml:"min_format_score_gain" json:"min_format_score_gain"`
-	// Schedule restricts when upgrades may be pushed. Empty = any time.
+	// Schedule restricts when upgrades may start downloading and/or be imported. Empty = any time.
 	Schedule Schedule `yaml:"schedule" json:"schedule"`
-	// Playback configures the Tracearr "nobody is watching" gate.
+	// Playback configures the Tracearr "nobody is watching" gate. In import mode it is
+	// checked right before importing; in push mode, before pushing.
 	Playback Playback `yaml:"playback" json:"playback"`
-	// Missing controls releases for items without a file: "passthrough" pushes
-	// immediately (so improvearr can act as the *arr's only RSS feed), "ignore" drops them.
+	// Missing controls releases for items without a file: "ignore" (default; let the
+	// *arr's own RSS handle them) or "passthrough" (push them to the *arr immediately).
 	Missing string `yaml:"missing" json:"missing"`
+	// DownloadTimeout fails downloads that have not completed within this time. 0 = never.
+	DownloadTimeout Duration `yaml:"download_timeout" json:"download_timeout"`
+	// RemoveAfterImport removes torrents from the client after a successful import
+	// (usenet jobs are always cleaned up). Default false keeps torrents seeding.
+	RemoveAfterImport bool `yaml:"remove_after_import" json:"remove_after_import"`
 }
 
 type Schedule struct {
+	// Gate is what the windows restrict: import (default), download or both.
+	Gate     string   `yaml:"gate" json:"gate"`
 	Timezone string   `yaml:"timezone" json:"timezone"`
 	Windows  []Window `yaml:"windows" json:"windows"`
 }
@@ -137,7 +177,8 @@ func Load(path string) (*Config, error) {
 		Server:       Server{Listen: ":7979"},
 		Database:     "improvearr.db",
 		TickInterval: Duration(30 * time.Second),
-		Rules:        Rules{Missing: "passthrough", Playback: Playback{Scope: "item"}},
+		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"},
+			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour)},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
@@ -156,6 +197,22 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Tracearr != nil && cfg.Tracearr.CacheTTL == 0 {
 		cfg.Tracearr.CacheTTL = Duration(15 * time.Second)
+	}
+
+	clients := map[string]string{} // name -> type
+	for i := range cfg.DownloadClients {
+		dc := &cfg.DownloadClients[i]
+		dc.Type = strings.ToLower(dc.Type)
+		if dc.Name == "" || dc.URL == "" {
+			return nil, errors.New("every download client needs name and url")
+		}
+		if dc.Type != "qbittorrent" && dc.Type != "sabnzbd" {
+			return nil, fmt.Errorf("download client %s: type must be qbittorrent or sabnzbd", dc.Name)
+		}
+		if dc.Category == "" {
+			dc.Category = "improvearr"
+		}
+		clients[dc.Name] = dc.Type
 	}
 
 	seen := map[string]bool{}
@@ -180,6 +237,25 @@ func Load(path string) (*Config, error) {
 			if err := inst.Rules.Validate(); err != nil {
 				return nil, fmt.Errorf("instance %s rules: %w", inst.Name, err)
 			}
+			if inst.Mode == "" {
+				inst.Mode = "import"
+			}
+			if inst.ImportMode == "" {
+				inst.ImportMode = "auto"
+			}
+			switch {
+			case inst.Mode != "import" && inst.Mode != "push":
+				return nil, fmt.Errorf("instance %s: mode must be import or push", inst.Name)
+			case inst.ImportMode != "auto" && inst.ImportMode != "copy" && inst.ImportMode != "move":
+				return nil, fmt.Errorf("instance %s: import_mode must be auto, copy or move", inst.Name)
+			case inst.Mode == "import" && len(cfg.DownloadClients) == 0:
+				return nil, fmt.Errorf("instance %s uses import mode but no download_clients are configured", inst.Name)
+			}
+			for _, n := range []string{inst.TorrentClient, inst.UsenetClient} {
+				if _, ok := clients[n]; n != "" && !ok {
+					return nil, fmt.Errorf("instance %s: unknown download client %q", inst.Name, n)
+				}
+			}
 		}
 	}
 	return cfg, nil
@@ -196,6 +272,11 @@ func (r Rules) Validate() error {
 	case "item", "series", "any":
 	default:
 		return fmt.Errorf("playback.scope must be item, series or any, got %q", r.Playback.Scope)
+	}
+	switch r.Schedule.Gate {
+	case "import", "download", "both":
+	default:
+		return fmt.Errorf("schedule.gate must be import, download or both, got %q", r.Schedule.Gate)
 	}
 	_, err := r.Schedule.compile()
 	return err
