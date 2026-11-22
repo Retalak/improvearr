@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/download"
@@ -47,7 +48,21 @@ type Engine struct {
 	clientSeq []download.Client
 	tracearr  *tracearr.Client
 	log       *slog.Logger
+	act       *activity.Log // nil-safe; nil discards
 	now       func() time.Time
+}
+
+// SetActivity sets the activity log that queue, download, import and error
+// events are written to.
+func (e *Engine) SetActivity(a *activity.Log) { e.act = a }
+
+// describe names a candidate for the activity log: "sonarr: Show S01E02 — Release.Title".
+func describe(c *store.Candidate) string {
+	media := strings.TrimSpace(c.MediaTitle + " " + c.ItemLabel)
+	if media == "" {
+		return c.Instance + ": " + c.Title
+	}
+	return c.Instance + ": " + media + " — " + c.Title
 }
 
 func New(st *store.Store, insts []*Instance, clients []download.Client, tr *tracearr.Client, log *slog.Logger) *Engine {
@@ -254,6 +269,12 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 		return nil, err
 	}
 	e.log.Info("release evaluated", "instance", instName, "title", r.Title, "status", c.Status, "reason", c.Reason)
+	// Only releases that join the queue are worth a line; rejections are most of
+	// what the sources send and would flood the log.
+	if c.Status == store.StatusHeld {
+		e.act.Printf(activity.Queued, "%s (from %s; %s; %s %d; due %s)", describe(c), c.Source, c.Reason,
+			c.Quality, c.FormatScore, c.HoldUntil.Format("2006-01-02 15:04"))
+	}
 	return c, nil
 }
 
@@ -276,20 +297,24 @@ func (e *Engine) Tick(ctx context.Context) {
 	inflight, err := e.store.InFlight(ctx)
 	if err != nil {
 		e.log.Error("listing in-flight releases", "err", err)
+		e.act.Errorf("tick:inflight", "listing in-flight releases: %v", err)
 	}
 	for i := range inflight {
 		if err := e.advance(ctx, &inflight[i], false); err != nil {
 			e.log.Error("advancing release", "title", inflight[i].Title, "err", err)
+			e.act.Errorf(fmt.Sprintf("advance:%d", inflight[i].ID), "%s: %v", describe(&inflight[i]), err)
 		}
 	}
 	groups, err := e.store.DueGroups(ctx, e.now())
 	if err != nil {
 		e.log.Error("listing due groups", "err", err)
+		e.act.Errorf("tick:due", "listing due holds: %v", err)
 		return
 	}
 	for _, g := range groups {
 		if err := e.processGroup(ctx, g); err != nil {
 			e.log.Error("processing group", "group", g, "err", err)
+			e.act.Errorf("group:"+g, "processing queued releases for %s: %v", g, err)
 		}
 	}
 }
@@ -341,6 +366,7 @@ func (e *Engine) Reject(ctx context.Context, id int64) error {
 	}
 	e.removeDownload(ctx, c, true)
 	c.Status, c.Reason = store.StatusRejected, "rejected manually"
+	e.act.Printf(activity.Info, "%s rejected manually", describe(c))
 	return e.store.Save(ctx, c)
 }
 
