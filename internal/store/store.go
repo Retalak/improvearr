@@ -73,6 +73,9 @@ type Candidate struct {
 	CommandID      int       `json:"-"`
 	ImportPlan     string    `json:"-"`       // JSON, owned by the engine
 	StageAt        time.Time `json:"stageAt"` // when the current status began
+	// Manual is set once a user forces the release (Grab now / Import now). Such
+	// releases are live even in dry run, including the cleanup that follows.
+	Manual bool `json:"manual"`
 }
 
 type Store struct{ db *sql.DB }
@@ -110,6 +113,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	command_id INTEGER NOT NULL DEFAULT 0,
 	import_plan TEXT NOT NULL DEFAULT '',
 	stage_at INTEGER NOT NULL DEFAULT 0,
+	manual INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -142,7 +146,29 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	if err := migrate(db); err != nil {
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate adds columns introduced after a database was created.
+func migrate(db *sql.DB) error {
+	added := []struct{ name, def string }{
+		{"manual", "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, col := range added {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('candidates') WHERE name=?`, col.name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE candidates ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -190,16 +216,16 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 		c.DecidedAt = &now
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, download_client=?,
-		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=? WHERE id=?`,
+		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=?, manual=? WHERE id=?`,
 		c.Status, c.Reason, unixPtr(c.DecidedAt), c.DownloadClient, c.DownloadID, c.DownloadPath, c.Progress,
-		c.CommandID, c.ImportPlan, unix(c.StageAt), c.ID)
+		c.CommandID, c.ImportPlan, unix(c.StageAt), c.Manual, c.ID)
 	return err
 }
 
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at`
+	download_path, progress, command_id, import_plan, stage_at, manual`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -214,7 +240,7 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
