@@ -51,7 +51,10 @@ func (q *qbittorrent) login(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) == "Fails." {
+	// Older qBittorrent replies 200 "Ok." on success and 200 "Fails." on bad
+	// credentials. WebAPI 2.11.8+ replies 204 No Content on success, and
+	// WebAPI 2.14.0+ replies 401 on bad credentials, so accept any 2xx.
+	if resp.StatusCode/100 != 2 || strings.TrimSpace(string(body)) == "Fails." {
 		hint := "check the username and password"
 		if resp.StatusCode == http.StatusForbidden {
 			hint = "qBittorrent has banned improvearr's IP after too many failed logins"
