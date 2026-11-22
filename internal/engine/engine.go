@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
@@ -50,6 +51,9 @@ type Engine struct {
 	log       *slog.Logger
 	act       *activity.Log // nil-safe; nil discards
 	now       func() time.Time
+
+	healthMu sync.Mutex
+	health   map[string]bool // service name -> down at the last connection check
 }
 
 // SetActivity sets the activity log that queue, download, import and error
@@ -283,6 +287,7 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		e.CheckConnections(ctx)
 		e.Tick(ctx)
 		select {
 		case <-ctx.Done():

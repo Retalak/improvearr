@@ -126,6 +126,8 @@ The categories are `QUEUED`, `ACTIVE` (download started or finished, import star
 
 Errors are always logged as they occur, including repeats. If a download client or an *arr is down, the same error is logged on every check (every `tick_interval`, 30s by default) until it's back.
 
+On every check, improvearr also connects to each Sonarr/Radarr instance, download client and Tracearr, even when nothing is downloading or importing. Failures are logged as `cannot connect to …` (not reachable), `login to … failed` (wrong API key, username or password, or a qBittorrent IP ban), or `… returned an error`. When a service starts working again, an `INFO` line says it's connected again. Prowlarr problems show up as `Prowlarr poll failed` on each poll.
+
 The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (default 14) of these are kept. The API serves it at `GET /api/v1/logs?lines=N` and as a server-sent event stream at `GET /api/v1/logs/stream`. If you run a reverse proxy, turn off response buffering for the stream; improvearr already sends `X-Accel-Buffering: no` for nginx.
 
 Docker: `docker compose -f docker-compose.example.yml up -d --build` (the config goes in `./config/config.yml`).
