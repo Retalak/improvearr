@@ -79,7 +79,7 @@ func run(cfgPath string, log *slog.Logger) error {
 
 	go eng.Run(ctx, cfg.TickInterval.D())
 	if cfg.Prowlarr != nil {
-		go sources.NewProwlarr(*cfg.Prowlarr, eng, log, act).Run(ctx)
+		go sources.NewProwlarr(*cfg.Prowlarr, eng, st, log, act).Run(ctx)
 	}
 
 	apiSrv := api.New(cfg, eng, st, act, web.FS(), log, version)

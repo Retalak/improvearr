@@ -23,19 +23,36 @@ import (
 // Prowlarr polls Prowlarr's search endpoint with an empty query, which returns
 // each indexer's latest releases (equivalent to an RSS sync), and routes them by
 // Newznab category: 2xxx → Radarr instances, 5xxx → Sonarr instances.
+//
+// Every poll makes Prowlarr query each indexer live, so the time of the last
+// poll is saved and a restart waits out the rest of the interval instead of
+// polling straight away.
 type Prowlarr struct {
-	cfg  config.Prowlarr
-	eng  *engine.Engine
-	log  *slog.Logger
-	act  *activity.Log
-	http *http.Client
-	seen map[string]time.Time
+	cfg   config.Prowlarr
+	eng   *engine.Engine
+	state PollState
+	log   *slog.Logger
+	act   *activity.Log
+	http  *http.Client
+	seen  map[string]time.Time
+	now   func() time.Time
 }
 
-// NewProwlarr creates the poller. act may be nil.
-func NewProwlarr(cfg config.Prowlarr, eng *engine.Engine, log *slog.Logger, act *activity.Log) *Prowlarr {
+// PollState persists the time of the last poll across restarts. *store.Store
+// implements it.
+type PollState interface {
+	GetTime(ctx context.Context, key string) (time.Time, bool, error)
+	SetTime(ctx context.Context, key string, t time.Time) error
+}
+
+const lastPollKey = "prowlarr.last_poll"
+
+// NewProwlarr creates the poller. state and act may be nil; without state every
+// start polls immediately.
+func NewProwlarr(cfg config.Prowlarr, eng *engine.Engine, state PollState, log *slog.Logger, act *activity.Log) *Prowlarr {
 	cfg.URL = strings.TrimRight(cfg.URL, "/")
-	return &Prowlarr{cfg: cfg, eng: eng, log: log, act: act, http: &http.Client{Timeout: 2 * time.Minute}, seen: map[string]time.Time{}}
+	return &Prowlarr{cfg: cfg, eng: eng, state: state, log: log, act: act,
+		http: &http.Client{Timeout: 2 * time.Minute}, seen: map[string]time.Time{}, now: time.Now}
 }
 
 type prowlarrRelease struct {
@@ -53,18 +70,64 @@ type prowlarrRelease struct {
 }
 
 func (p *Prowlarr) Run(ctx context.Context) {
-	t := time.NewTicker(p.cfg.Interval.D())
+	interval := p.cfg.Interval.D()
+	if interval < config.MinSafeProwlarrInterval {
+		p.log.Warn("prowlarr.interval is short; every poll queries each indexer and may get you rate-limited or banned",
+			"interval", interval, "recommended_min", config.MinSafeProwlarrInterval)
+		p.act.Printf(activity.Info, "warning: prowlarr.interval is %s; every poll queries each indexer, and polling more often than every %s may get you rate-limited or banned",
+			interval, config.MinSafeProwlarrInterval)
+	}
+
+	wait := p.firstWait(ctx, interval)
+	if wait > 0 {
+		next := p.now().Add(wait)
+		p.log.Info("waiting for the next Prowlarr poll", "at", next.Format(time.RFC3339), "in", wait.Round(time.Second))
+		p.act.Printf(activity.RSS, "next Prowlarr poll at %s (last poll was less than %s ago)", next.Format("15:04:05"), interval)
+	}
+	t := time.NewTimer(wait)
 	defer t.Stop()
 	for {
-		if err := p.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			p.log.Error("prowlarr poll failed", "err", err)
-			p.act.Errorf("Prowlarr poll failed: %v", err)
-		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+		start := p.now()
+		p.markPolled(ctx, start)
+		if err := p.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			p.log.Error("prowlarr poll failed", "err", err)
+			p.act.Errorf("Prowlarr poll failed: %v", err)
+		}
+		t.Reset(max(start.Add(interval).Sub(p.now()), 0))
+	}
+}
+
+// firstWait returns how long to wait before the first poll: the rest of the
+// interval since the last saved poll, or zero if there is none or it has passed.
+func (p *Prowlarr) firstWait(ctx context.Context, interval time.Duration) time.Duration {
+	if p.state == nil {
+		return 0
+	}
+	last, ok, err := p.state.GetTime(ctx, lastPollKey)
+	if err != nil {
+		p.log.Warn("could not read the last Prowlarr poll time; polling now", "err", err)
+		return 0
+	}
+	if !ok {
+		return 0
+	}
+	// A last poll in the future (clock changed) waits at most one interval.
+	return min(max(last.Add(interval).Sub(p.now()), 0), interval)
+}
+
+// markPolled saves the poll time before the request is sent, so a poll that
+// fails or is cut short by a restart still counts: the indexers may have been hit.
+func (p *Prowlarr) markPolled(ctx context.Context, at time.Time) {
+	if p.state == nil {
+		return
+	}
+	if err := p.state.SetTime(ctx, lastPollKey, at); err != nil && !errors.Is(err, context.Canceled) {
+		p.log.Warn("could not save the Prowlarr poll time", "err", err)
 	}
 }
 
