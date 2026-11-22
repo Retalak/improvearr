@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Candidate, type Status, type StatusResponse } from './api'
+import { api, type Candidate, type Service, type Status, type StatusResponse } from './api'
 
-type Tab = 'queue' | 'history' | 'rejected' | 'all' | 'config'
+type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'config'
 
-const tabs: { id: Tab; label: string; status?: Status }[] = [
-  { id: 'queue', label: 'Queue', status: 'held' },
-  { id: 'history', label: 'Pushed', status: 'pushed' },
-  { id: 'rejected', label: 'Rejected', status: 'rejected' },
-  { id: 'all', label: 'All releases' },
-  { id: 'config', label: 'Config' },
+const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
+  { id: 'queue', label: 'Queue', statuses: ['held'], hint: 'Qualifying upgrades waiting for their delay or schedule.' },
+  {
+    id: 'active',
+    label: 'Active',
+    statuses: ['downloading', 'downloaded', 'importing'],
+    hint: 'Downloading in improvearr’s category, or waiting to be imported.',
+  },
+  { id: 'done', label: 'Upgraded', statuses: ['imported', 'pushed'], hint: 'Imported (or pushed) upgrades.' },
+  {
+    id: 'rejected',
+    label: 'Rejected',
+    statuses: ['rejected', 'failed', 'expired'],
+    hint: 'Releases that did not qualify, failed, or expired.',
+  },
+  { id: 'all', label: 'All releases', hint: 'Every release improvearr has seen.' },
+  { id: 'config', label: 'Config', hint: 'Effective configuration (secrets hidden).' },
 ]
 
 const fmtSize = (b: number) => (b > 0 ? `${(b / 1024 ** 3).toFixed(2)} GB` : '—')
@@ -21,19 +32,56 @@ function relative(s: string) {
   return m < 60 ? `in ${m}m` : `in ${Math.floor(m / 60)}h ${m % 60}m`
 }
 
+function when(c: Candidate) {
+  switch (c.status) {
+    case 'held':
+      return relative(c.holdUntil)
+    case 'downloading':
+      return (
+        <div className="progress" title={`${Math.round(c.progress * 100)}%`}>
+          <div style={{ width: `${Math.round(c.progress * 100)}%` }} />
+        </div>
+      )
+    case 'downloaded':
+    case 'importing':
+      return `since ${new Date(c.stageAt).toLocaleTimeString()}`
+    default:
+      return fmtTime(c.decidedAt)
+  }
+}
+
+function Services({ title, items }: { title: string; items?: Service[] | null }) {
+  if (!items?.length) return null
+  return (
+    <div className="instances">
+      <h2>{title}</h2>
+      {items.map((i) => (
+        <div key={i.name} title={i.error ?? 'connected'}>
+          <span className={`dot ${i.ok ? 'ok' : 'bad'}`} /> {i.name}{' '}
+          <small>
+            {i.kind}
+            {i.mode ? ` · ${i.mode}` : ''}
+          </small>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => (location.hash.slice(1) as Tab) || 'queue')
   const [status, setStatus] = useState<StatusResponse>()
   const [rows, setRows] = useState<Candidate[]>([])
   const [config, setConfig] = useState<unknown>()
   const [error, setError] = useState<string>()
+  const current = tabs.find((t) => t.id === tab)!
 
   const load = useCallback(async () => {
     try {
       setError(undefined)
       setStatus(await api.status())
       if (tab === 'config') setConfig(await api.config())
-      else setRows(await api.candidates(tabs.find((t) => t.id === tab)?.status))
+      else setRows(await api.candidates(tabs.find((t) => t.id === tab)?.statuses))
     } catch (e) {
       setError((e as Error).message)
     }
@@ -42,7 +90,7 @@ export default function App() {
   useEffect(() => {
     location.hash = tab
     load()
-    const t = setInterval(load, 15000)
+    const t = setInterval(load, 10000)
     return () => clearInterval(t)
   }, [tab, load])
 
@@ -55,6 +103,9 @@ export default function App() {
     load()
   }
 
+  const count = (t: (typeof tabs)[number]) =>
+    t.statuses && t.id !== 'rejected' ? t.statuses.reduce((n, s) => n + (status?.counts[s] ?? 0), 0) : 0
+
   return (
     <div className="layout">
       <aside>
@@ -63,21 +114,17 @@ export default function App() {
           {tabs.map((t) => (
             <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
               {t.label}
-              {t.status && status?.counts[t.status] ? <span className="badge">{status.counts[t.status]}</span> : null}
+              {count(t) ? <span className="badge">{count(t)}</span> : null}
             </button>
           ))}
         </nav>
-        <div className="instances">
-          {status?.instances?.map((i) => (
-            <div key={i.name} title={i.error ?? 'connected'}>
-              <span className={`dot ${i.ok ? 'ok' : 'bad'}`} /> {i.name} <small>{i.kind}</small>
-            </div>
-          ))}
-        </div>
+        <Services title="Apps" items={status?.instances} />
+        <Services title="Download clients" items={status?.downloadClients} />
         <footer>{status?.version}</footer>
       </aside>
 
       <main>
+        <p className="hint">{current.hint}</p>
         {error && <div className="error">{error}</div>}
         {tab === 'config' ? (
           <pre className="config">{JSON.stringify(config, null, 2)}</pre>
@@ -92,9 +139,9 @@ export default function App() {
                 <th>Quality</th>
                 <th>Score</th>
                 <th>Current</th>
-                <th>{tab === 'queue' ? 'Push' : 'Decided'}</th>
-                <th>Reason</th>
-                {tab === 'queue' && <th />}
+                <th>When</th>
+                <th>Status</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -107,26 +154,36 @@ export default function App() {
                   <td className="title">
                     {c.title}
                     <div className="sub">
-                      {c.indexer} · {c.source} · {fmtSize(c.size)}
+                      {c.indexer || '—'} · {c.source} · {c.protocol} · {fmtSize(c.size)}
                     </div>
                   </td>
                   <td>{c.quality}</td>
                   <td>{c.formatScore}</td>
                   <td>{c.current || '—'}</td>
-                  <td>{tab === 'queue' ? relative(c.holdUntil) : fmtTime(c.decidedAt)}</td>
+                  <td>{when(c)}</td>
                   <td>
-                    {tab === 'all' && <span className={`status ${c.status}`}>{c.status}</span>} {c.reason}
+                    <span className={`status ${c.status}`}>{c.status}</span> {c.reason}
                   </td>
-                  {tab === 'queue' && (
-                    <td className="actions">
-                      <button onClick={() => act(() => api.push(c.id))} title="Push now, bypassing delay/schedule/playback">
-                        Push
+                  <td className="actions">
+                    {c.status === 'held' && (
+                      <button onClick={() => act(() => api.force(c.id))} title="Grab now, skipping the delay and schedule">
+                        Grab now
                       </button>
-                      <button className="danger" onClick={() => act(() => api.reject(c.id))}>
+                    )}
+                    {c.status === 'downloaded' && (
+                      <button
+                        onClick={() => act(() => api.force(c.id))}
+                        title="Import now, skipping the schedule and playback check"
+                      >
+                        Import now
+                      </button>
+                    )}
+                    {['held', 'downloading', 'downloaded'].includes(c.status) && (
+                      <button className="danger" onClick={() => act(() => api.reject(c.id))} title="Drop (and delete the download)">
                         Reject
                       </button>
-                    </td>
-                  )}
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

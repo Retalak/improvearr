@@ -14,13 +14,28 @@ import (
 type Status string
 
 const (
-	StatusHeld       Status = "held"       // qualifies; waiting for delay / schedule / playback
-	StatusPushed     Status = "pushed"     // sent to the *arr and approved
-	StatusRejected   Status = "rejected"   // not an upgrade, limit reached, or *arr rejected it
-	StatusSuperseded Status = "superseded" // a better release for the same item won
-	StatusExpired    Status = "expired"    // held longer than max_hold
-	StatusFailed     Status = "failed"     // error talking to the *arr
+	StatusHeld        Status = "held"        // qualifies; waiting for the delay / download schedule
+	StatusDownloading Status = "downloading" // sent to improvearr's download client category
+	StatusDownloaded  Status = "downloaded"  // finished; waiting for schedule/playback to import
+	StatusImporting   Status = "importing"   // manual import command running in the *arr
+	StatusImported    Status = "imported"    // import mode: file replaced
+	StatusPushed      Status = "pushed"      // push mode: handed to the *arr and approved
+	StatusRejected    Status = "rejected"    // not an upgrade, limit reached, or the *arr rejected it
+	StatusSuperseded  Status = "superseded"  // a better release for the same item won
+	StatusExpired     Status = "expired"     // held longer than max_hold
+	StatusFailed      Status = "failed"      // download or import failed, or an API error
 )
+
+// Active statuses are in flight between the download client and the *arr.
+var Active = []Status{StatusDownloading, StatusDownloaded, StatusImporting}
+
+func (s Status) Terminal() bool {
+	switch s {
+	case StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting:
+		return false
+	}
+	return true
+}
 
 type Candidate struct {
 	ID          int64     `json:"id"`
@@ -49,6 +64,15 @@ type Candidate struct {
 	FirstSeen time.Time  `json:"firstSeen"`
 	HoldUntil time.Time  `json:"holdUntil"`
 	DecidedAt *time.Time `json:"decidedAt,omitempty"`
+
+	// Import-mode lifecycle.
+	DownloadClient string    `json:"downloadClient,omitempty"`
+	DownloadID     string    `json:"downloadId,omitempty"`
+	DownloadPath   string    `json:"downloadPath,omitempty"` // as the *arr sees it
+	Progress       float64   `json:"progress"`
+	CommandID      int       `json:"-"`
+	ImportPlan     string    `json:"-"`       // JSON, owned by the engine
+	StageAt        time.Time `json:"stageAt"` // when the current status began
 }
 
 type Store struct{ db *sql.DB }
@@ -79,6 +103,13 @@ CREATE TABLE IF NOT EXISTS candidates (
 	first_seen INTEGER NOT NULL,
 	hold_until INTEGER NOT NULL,
 	decided_at INTEGER,
+	download_client TEXT NOT NULL DEFAULT '',
+	download_id TEXT NOT NULL DEFAULT '',
+	download_path TEXT NOT NULL DEFAULT '',
+	progress REAL NOT NULL DEFAULT 0,
+	command_id INTEGER NOT NULL DEFAULT 0,
+	import_plan TEXT NOT NULL DEFAULT '',
+	stage_at INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -92,6 +123,14 @@ CREATE TABLE IF NOT EXISTS upgrades (
 	at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_upgrades_item ON upgrades(instance, item_id);
+
+CREATE TABLE IF NOT EXISTS blocklist (
+	instance TEXT NOT NULL,
+	title TEXT NOT NULL,
+	reason TEXT NOT NULL,
+	at INTEGER NOT NULL,
+	PRIMARY KEY (instance, title)
+);
 `
 
 func Open(path string) (*Store, error) {
@@ -121,15 +160,19 @@ func (s *Store) Seen(ctx context.Context, instance, title, indexer string) (bool
 
 func (s *Store) Insert(ctx context.Context, c *Candidate) error {
 	ids, _ := json.Marshal(c.ItemIDs)
+	if c.StageAt.IsZero() {
+		c.StageAt = c.FirstSeen
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO candidates (instance, group_key, source, title, download_url, magnet_url, protocol,
 			indexer, size, publish_date, media_title, item_ids, item_label, quality, quality_rank, revision,
-			format_score, current_label, status, reason, first_seen, hold_until, decided_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(instance, title, indexer) DO NOTHING`,
 		c.Instance, c.GroupKey, c.Source, c.Title, c.DownloadURL, c.MagnetURL, c.Protocol,
 		c.Indexer, c.Size, unix(c.PublishDate), c.MediaTitle, string(ids), c.ItemLabel, c.Quality, c.QualityRank,
-		c.Revision, c.FormatScore, c.CurrentLabel, c.Status, c.Reason, unix(c.FirstSeen), unix(c.HoldUntil), unixPtr(c.DecidedAt))
+		c.Revision, c.FormatScore, c.CurrentLabel, c.Status, c.Reason, unix(c.FirstSeen), unix(c.HoldUntil),
+		unixPtr(c.DecidedAt), unix(c.StageAt))
 	if err != nil {
 		return err
 	}
@@ -140,9 +183,23 @@ func (s *Store) Insert(ctx context.Context, c *Candidate) error {
 	return nil
 }
 
+// Save writes a candidate's mutable lifecycle fields.
+func (s *Store) Save(ctx context.Context, c *Candidate) error {
+	if c.Status.Terminal() && c.DecidedAt == nil {
+		now := time.Now()
+		c.DecidedAt = &now
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, download_client=?,
+		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=? WHERE id=?`,
+		c.Status, c.Reason, unixPtr(c.DecidedAt), c.DownloadClient, c.DownloadID, c.DownloadPath, c.Progress,
+		c.CommandID, c.ImportPlan, unix(c.StageAt), c.ID)
+	return err
+}
+
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
-	current_label, status, reason, first_seen, hold_until, decided_at`
+	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
+	download_path, progress, command_id, import_plan, stage_at`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -150,16 +207,18 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 	for rows.Next() {
 		var c Candidate
 		var ids string
-		var pub, first, hold int64
+		var pub sql.NullInt64
+		var first, hold, stage int64
 		var decided sql.NullInt64
 		if err := rows.Scan(&c.ID, &c.Instance, &c.GroupKey, &c.Source, &c.Title, &c.DownloadURL,
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
-			&c.Reason, &first, &hold, &decided); err != nil {
+			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
-		c.PublishDate, c.FirstSeen, c.HoldUntil = fromUnix(pub), fromUnix(first), fromUnix(hold)
+		c.PublishDate, c.FirstSeen, c.HoldUntil, c.StageAt = fromUnix(pub.Int64), fromUnix(first), fromUnix(hold), fromUnix(stage)
 		if decided.Valid {
 			t := fromUnix(decided.Int64)
 			c.DecidedAt = &t
@@ -169,33 +228,47 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 	return out, rows.Err()
 }
 
-// List returns candidates, newest first, optionally filtered by status.
-func (s *Store) List(ctx context.Context, status Status, limit int) ([]Candidate, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
-	}
-	q := `SELECT ` + cols + ` FROM candidates`
-	args := []any{}
-	if status != "" {
-		q += ` WHERE status=?`
-		args = append(args, status)
-	}
-	q += ` ORDER BY id DESC LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, q, append(args, limit)...)
+func (s *Store) query(ctx context.Context, where string, args ...any) ([]Candidate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM candidates `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	return scan(rows)
 }
 
+// List returns candidates, newest first, optionally filtered by statuses.
+func (s *Store) List(ctx context.Context, statuses []Status, limit int) ([]Candidate, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	where, args := "", []any{}
+	if len(statuses) > 0 {
+		where = `WHERE status IN (` + placeholders(len(statuses)) + `)`
+		for _, st := range statuses {
+			args = append(args, st)
+		}
+	}
+	return s.query(ctx, where+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+}
+
+func placeholders(n int) string {
+	b := make([]byte, 0, n*2)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, '?')
+	}
+	return string(b)
+}
+
 func (s *Store) Get(ctx context.Context, id int64) (*Candidate, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM candidates WHERE id=?`, id)
+	cs, err := s.query(ctx, `WHERE id=?`, id)
 	if err != nil {
 		return nil, err
 	}
-	cs, err := scan(rows)
-	if err != nil || len(cs) == 0 {
-		return nil, errors.Join(err, sql.ErrNoRows)
+	if len(cs) == 0 {
+		return nil, sql.ErrNoRows
 	}
 	return &cs[0], nil
 }
@@ -206,6 +279,14 @@ func (s *Store) GroupHoldUntil(ctx context.Context, groupKey string) (time.Time,
 	err := s.db.QueryRowContext(ctx,
 		`SELECT MIN(hold_until) FROM candidates WHERE group_key=? AND status=?`, groupKey, StatusHeld).Scan(&t)
 	return fromUnix(t.Int64), t.Valid, err
+}
+
+// GroupBusy reports whether a group has a release in flight (downloading/importing).
+func (s *Store) GroupBusy(ctx context.Context, groupKey string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM candidates WHERE group_key=? AND status IN (?,?,?)`,
+		groupKey, Active[0], Active[1], Active[2]).Scan(&n)
+	return n > 0, err
 }
 
 // DueGroups returns group keys with held candidates whose delay has elapsed.
@@ -229,21 +310,22 @@ func (s *Store) DueGroups(ctx context.Context, now time.Time) ([]string, error) 
 
 // Held returns a group's held candidates, best first.
 func (s *Store) Held(ctx context.Context, groupKey string) ([]Candidate, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM candidates WHERE group_key=? AND status=?
+	return s.query(ctx, `WHERE group_key=? AND status=?
 		ORDER BY quality_rank DESC, format_score DESC, revision DESC, first_seen ASC`, groupKey, StatusHeld)
-	if err != nil {
-		return nil, err
-	}
-	return scan(rows)
+}
+
+// InFlight returns candidates that are downloading, downloaded or importing, oldest first.
+func (s *Store) InFlight(ctx context.Context) ([]Candidate, error) {
+	return s.query(ctx, `WHERE status IN (?,?,?) ORDER BY id`, Active[0], Active[1], Active[2])
 }
 
 func (s *Store) SetStatus(ctx context.Context, id int64, st Status, reason string) error {
 	var decided any
-	if st != StatusHeld {
+	if st.Terminal() {
 		decided = unix(time.Now())
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=? WHERE id=?`,
-		st, reason, decided, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, stage_at=? WHERE id=?`,
+		st, reason, decided, unix(time.Now()), id)
 	return err
 }
 
@@ -258,7 +340,7 @@ func (s *Store) SetGroupReason(ctx context.Context, groupKey, reason string) err
 func (s *Store) SupersedeGroup(ctx context.Context, groupKey string, winner int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?
 		WHERE group_key=? AND status=? AND id<>?`,
-		StatusSuperseded, "a better release was pushed", unix(time.Now()), groupKey, StatusHeld, winner)
+		StatusSuperseded, "a better release was chosen", unix(time.Now()), groupKey, StatusHeld, winner)
 	return err
 }
 
@@ -282,6 +364,23 @@ func (s *Store) UpgradeCount(ctx context.Context, instance string, itemID int) (
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM upgrades WHERE instance=? AND item_id=?`,
 		instance, itemID).Scan(&n)
 	return n, err
+}
+
+// Block records a release that failed so it is not tried again.
+func (s *Store) Block(ctx context.Context, instance, title, reason string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO blocklist (instance, title, reason, at) VALUES (?,?,?,?)
+		ON CONFLICT(instance, title) DO UPDATE SET reason=excluded.reason, at=excluded.at`,
+		instance, title, reason, unix(time.Now()))
+	return err
+}
+
+func (s *Store) Blocked(ctx context.Context, instance, title string) (string, bool, error) {
+	var reason string
+	err := s.db.QueryRowContext(ctx, `SELECT reason FROM blocklist WHERE instance=? AND title=?`, instance, title).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return reason, err == nil, err
 }
 
 // Counts returns the number of candidates per status.
