@@ -115,6 +115,7 @@ func TestPurgeDecided(t *testing.T) {
 	if err := s.RecordUpgrade(ctx, "s", []int{1}, oldUpgrade); err != nil {
 		t.Fatal(err)
 	}
+	oldPushed := add("old-pushed", StatusPushed, old) // no upgrades row: still kept
 
 	n, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour))
 	if err != nil {
@@ -128,12 +129,62 @@ func TestPurgeDecided(t *testing.T) {
 			t.Errorf("candidate %d should be purged, got err=%v", id, err)
 		}
 	}
-	for _, id := range []int64{recentRejected, oldHeld, oldDownloading, oldUpgrade} {
+	for _, id := range []int64{recentRejected, oldHeld, oldDownloading, oldUpgrade, oldPushed} {
 		if _, err := s.Get(ctx, id); err != nil {
 			t.Errorf("candidate %d should be kept: %v", id, err)
 		}
 	}
 	if got, _ := s.UpgradeCount(ctx, "s", 1); got != 1 {
 		t.Errorf("upgrade count = %d, want 1", got)
+	}
+}
+
+func TestDeleteUpgraded(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "upgraded.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	add := func(instance, title string, st Status) int64 {
+		t.Helper()
+		c := &Candidate{Instance: instance, GroupKey: "g", Source: "t", Title: title, Protocol: "torrent",
+			Status: st, FirstSeen: time.Now(), HoldUntil: time.Now(), ItemIDs: []int{1, 2}}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	imported := add("s", "imported", StatusImported)
+	pushed := add("s", "pushed", StatusPushed)
+	rejected := add("s", "rejected", StatusRejected)
+	add("other", "elsewhere", StatusImported)
+	if err := s.RecordUpgrade(ctx, "s", []int{1, 2}, imported); err != nil {
+		t.Fatal(err)
+	}
+
+	up, err := s.Upgraded(ctx, "s")
+	if err != nil || len(up) != 2 || up[0].ID != imported || up[1].ID != pushed {
+		t.Fatalf("Upgraded = %+v, %v; want imported and pushed of instance s", up, err)
+	}
+	if len(up[0].ItemIDs) != 2 {
+		t.Fatalf("item IDs not loaded: %v", up[0].ItemIDs)
+	}
+
+	if err := s.DeleteUpgraded(ctx, imported); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, imported); err != sql.ErrNoRows {
+		t.Fatalf("imported candidate not deleted: %v", err)
+	}
+	if n, _ := s.UpgradeCount(ctx, "s", 1); n != 0 {
+		t.Fatalf("upgrade rows left behind: %d", n)
+	}
+	// Only imported/pushed candidates can be deleted this way.
+	if err := s.DeleteUpgraded(ctx, rejected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, rejected); err != nil {
+		t.Fatalf("rejected candidate deleted by DeleteUpgraded: %v", err)
 	}
 }
