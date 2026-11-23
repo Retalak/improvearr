@@ -244,7 +244,7 @@ func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error
 		for _, e := range r.Episodes {
 			out.Items = append(out.Items, MediaItem{
 				ID: e.ID, Season: e.SeasonNumber, Episode: e.EpisodeNumber, Title: e.Title,
-				HasFile: e.HasFile, FileID: e.EpisodeFileID,
+				HasFile: e.HasFile || e.EpisodeFileID > 0, FileID: e.EpisodeFileID,
 			})
 		}
 	case Radarr:
@@ -255,7 +255,8 @@ func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error
 			} `json:"parsedMovieInfo"`
 			Movie *struct {
 				MediaRef
-				HasFile bool `json:"hasFile"`
+				HasFile     bool `json:"hasFile"`
+				MovieFileID int  `json:"movieFileId"`
 			} `json:"movie"`
 			CustomFormats     []CustomFormat `json:"customFormats"`
 			CustomFormatScore int            `json:"customFormatScore"`
@@ -270,19 +271,26 @@ func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error
 		if r.Movie != nil {
 			m := r.Movie.MediaRef
 			out.Media = &m
-			out.Items = []MediaItem{{ID: m.ID, Title: m.Title, HasFile: r.Movie.HasFile}}
+			// Radarr's /parse omits hasFile on the movie, so movieFileId is the signal.
+			out.Items = []MediaItem{{
+				ID: m.ID, Title: m.Title,
+				HasFile: r.Movie.HasFile || r.Movie.MovieFileID > 0, FileID: r.Movie.MovieFileID,
+			}}
 		}
 	}
 	return out, nil
 }
 
 // File returns the existing file for an item, or nil if it has none.
+//
+// For Radarr the movie's files are always looked up rather than trusting the
+// hasFile flag from /parse, which Radarr does not reliably populate.
 func (c *Client) File(ctx context.Context, item MediaItem) (*MediaFile, error) {
-	if !item.HasFile {
-		return nil, nil
-	}
 	switch c.Kind {
 	case Sonarr:
+		if !item.HasFile || item.FileID == 0 {
+			return nil, nil
+		}
 		var f MediaFile
 		if err := c.do(ctx, http.MethodGet, "/api/v3/episodefile/"+strconv.Itoa(item.FileID), nil, nil, &f); err != nil {
 			return nil, err
