@@ -126,7 +126,9 @@ export default function App() {
       <aside>
         <h1>
           <img src="/logo.svg" alt="" />
-          improvearr
+          <span>
+            improve<span className="arr">arr</span>
+          </span>
         </h1>
         <nav>
           {tabs.map((t) => (

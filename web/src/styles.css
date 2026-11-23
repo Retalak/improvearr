@@ -16,8 +16,9 @@
 body { margin: 0; background: var(--bg); color: var(--text); }
 .layout { display: flex; min-height: 100vh; }
 aside { width: 220px; background: var(--panel); border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-aside h1 { font-size: 20px; margin: 0; color: var(--accent); display: flex; align-items: center; gap: 8px; }
+aside h1 { font-size: 20px; margin: 0; color: var(--text); display: flex; align-items: center; gap: 8px; }
 aside h1 img { width: 26px; height: 26px; }
+aside h1 .arr { color: var(--accent); }
 nav { display: flex; flex-direction: column; gap: 2px; }
 nav button { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 4px; display: flex; justify-content: space-between; }
 nav button:hover { background: var(--border); }
