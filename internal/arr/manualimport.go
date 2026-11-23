@@ -162,7 +162,7 @@ func (c *Client) CurrentFiles(ctx context.Context, itemIDs []int) (map[int]int, 
 			return nil, err
 		}
 		for _, e := range eps {
-			if e.HasFile {
+			if e.HasFile || e.EpisodeFileID > 0 {
 				out[e.ID] = e.EpisodeFileID
 			} else {
 				out[e.ID] = 0
@@ -181,7 +181,7 @@ func (c *Client) CurrentFiles(ctx context.Context, itemIDs []int) (map[int]int, 
 			return nil, err
 		}
 		out[id] = 0
-		if m.HasFile && m.MovieFile != nil {
+		if m.MovieFile != nil {
 			out[id] = m.MovieFile.ID
 		}
 	}
