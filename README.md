@@ -69,7 +69,7 @@ The time of the last poll is saved in the database. After a restart, improvearr 
 
 Pick one of two options:
 
-- **Sonarr/Radarr action (simplest).** Add a Sonarr or Radarr action, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr accepts the same `/api/v3/release/push` call autobrr would send to the *arr.
+- **Sonarr/Radarr action (simplest).** Add a Sonarr or Radarr action, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` (connection test) and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise.
 - **Webhook action.** Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
   ```json
   {"release_name":"{{ .TorrentName }}","download_url":"{{ .TorrentUrl }}","magnet":"{{ .MagnetURI }}",

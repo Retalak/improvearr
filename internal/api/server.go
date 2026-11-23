@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io/fs"
 	"log/slog"
@@ -53,9 +54,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/logs/stream", s.streamLogs)
 
 	// Sources
-	mux.HandleFunc("POST /api/v1/releases", s.submitRelease)                    // generic JSON
-	mux.HandleFunc("POST /api/v1/webhook/autobrr", s.autobrrWebhook)            // autobrr "Webhook" action
-	mux.HandleFunc("POST /compat/{instance}/api/v3/release/push", s.compatPush) // autobrr Sonarr/Radarr action
+	mux.HandleFunc("POST /api/v1/releases", s.submitRelease)                      // generic JSON
+	mux.HandleFunc("POST /api/v1/webhook/autobrr", s.autobrrWebhook)              // autobrr "Webhook" action
+	mux.HandleFunc("POST /compat/{instance}/api/v3/release/push", s.compatPush)   // autobrr Sonarr/Radarr action
+	mux.HandleFunc("GET /compat/{instance}/api/v3/system/status", s.compatStatus) // autobrr connection test
+
+	// Unknown API paths get a JSON 404 rather than falling through to the UI.
+	mux.HandleFunc("GET /api/", s.apiNotFound)
+	mux.HandleFunc("GET /compat/", s.apiNotFound)
 
 	mux.HandleFunc("GET /", s.serveUI)
 	return s.auth(mux)
@@ -305,6 +311,32 @@ func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 		out.Approved = true // accepted by improvearr (held / queued for push)
 	}
 	writeJSON(w, 200, []resp{out})
+}
+
+// compatStatus mimics Sonarr/Radarr's GET /api/v3/system/status, which
+// autobrr calls when testing a Sonarr/Radarr action's connection. It fails
+// with 404 when <instance> is not a configured instance, so a wrong host
+// path shows up in the test instead of when the first release is pushed.
+func (s *Server) compatStatus(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("instance")
+	in, ok := s.eng.Instance(name)
+	if !ok {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("unknown instance %q: use the name of a sonarr/radarr instance from improvearr's config", name))
+		return
+	}
+	appName := "Radarr"
+	if in.Client.Kind == arr.Sonarr {
+		appName = "Sonarr"
+	}
+	writeJSON(w, 200, map[string]any{
+		"appName":      appName,
+		"instanceName": "improvearr (" + name + ")",
+		"version":      s.version,
+	})
+}
+
+func (s *Server) apiNotFound(w http.ResponseWriter, r *http.Request) {
+	writeErr(w, http.StatusNotFound, fmt.Errorf("no such endpoint: %s %s", r.Method, r.URL.Path))
 }
 
 // getLogs returns the most recent activity log entries (?lines=, default 500).
