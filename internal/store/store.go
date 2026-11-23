@@ -439,6 +439,46 @@ func (s *Store) Blocked(ctx context.Context, instance, title string) (string, bo
 	return reason, err == nil, err
 }
 
+// PurgeDecided deletes candidates in a final status that were decided before
+// cutoff, and returns how many were removed. Upgrades (imported or pushed) are
+// never removed here: they stay until their media leaves the library (see
+// Upgraded and DeleteUpgraded).
+func (s *Store) PurgeDecided(ctx context.Context, cutoff time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM candidates
+		WHERE status NOT IN (?,?,?,?,?,?)
+		AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < ?
+		AND id NOT IN (SELECT candidate_id FROM upgrades)`,
+		StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting, StatusImported, StatusPushed,
+		unix(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// Upgraded returns an instance's imported and pushed candidates, oldest first.
+func (s *Store) Upgraded(ctx context.Context, instance string) ([]Candidate, error) {
+	return s.query(ctx, `WHERE instance=? AND status IN (?,?) ORDER BY id`, instance, StatusImported, StatusPushed)
+}
+
+// DeleteUpgraded removes an imported or pushed candidate together with its
+// upgrade history rows.
+func (s *Store) DeleteUpgraded(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM upgrades WHERE candidate_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM candidates WHERE id=? AND status IN (?,?)`,
+		id, StatusImported, StatusPushed); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Counts returns the number of candidates per status.
 func (s *Store) Counts(ctx context.Context) (map[Status]int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM candidates GROUP BY status`)

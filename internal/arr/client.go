@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -81,12 +82,28 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		return fmt.Errorf("%s %s %s: %s: login failed, check the api_key", c.Kind, method, path, resp.Status)
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s %s %s: %s: %s", c.Kind, method, path, resp.Status, truncate(string(data), 300))
+		return &HTTPError{StatusCode: resp.StatusCode,
+			msg: fmt.Sprintf("%s %s %s: %s: %s", c.Kind, method, path, resp.Status, truncate(string(data), 300))}
 	}
 	if out == nil {
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// ErrNotFound matches (with errors.Is) an *arr response of 404 Not Found.
+var ErrNotFound = errors.New("not found")
+
+// HTTPError is an *arr response with a non-success status.
+type HTTPError struct {
+	StatusCode int
+	msg        string
+}
+
+func (e *HTTPError) Error() string { return e.msg }
+
+func (e *HTTPError) Is(target error) bool {
+	return target == ErrNotFound && e.StatusCode == http.StatusNotFound
 }
 
 func truncate(s string, n int) string {
@@ -357,6 +374,22 @@ func (c *Client) Push(ctx context.Context, r PushRelease) (*PushResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// ItemExists reports whether an episode (Sonarr) or movie (Radarr) is still in
+// the library. Deleting a series also deletes its episodes, so an episode ID
+// stops existing when its show is removed. Only a 404 counts as missing; any
+// other failure is returned as an error.
+func (c *Client) ItemExists(ctx context.Context, id int) (bool, error) {
+	path := "/api/v3/movie/"
+	if c.Kind == Sonarr {
+		path = "/api/v3/episode/"
+	}
+	err := c.do(ctx, http.MethodGet, path+strconv.Itoa(id), nil, nil, nil)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Ping checks connectivity.
