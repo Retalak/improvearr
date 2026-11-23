@@ -1,0 +1,95 @@
+package arr
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func serve(t *testing.T, routes map[string]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := routes[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Radarr's /parse returns the movie without hasFile; the file must still be found.
+func TestRadarrFileWithoutHasFile(t *testing.T) {
+	srv := serve(t, map[string]string{
+		"/api/v3/parse":     `{"movie":{"id":614,"title":"Zootopia 2","qualityProfileId":1,"movieFileId":973}}`,
+		"/api/v3/moviefile": `[{"id":973,"quality":{"quality":{"id":7,"name":"Bluray-1080p"}},"customFormatScore":10}]`,
+	})
+	c := New("radarr", Radarr, srv.URL, "k")
+	ctx := context.Background()
+	p, err := c.Parse(ctx, "Zootopia 2 (2025) 1080p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Items) != 1 || !p.Items[0].HasFile || p.Items[0].FileID != 973 {
+		t.Fatalf("items = %+v", p.Items)
+	}
+	f, err := c.File(ctx, p.Items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f == nil || f.ID != 973 || f.Quality.Quality.Name != "Bluray-1080p" {
+		t.Fatalf("file = %+v", f)
+	}
+}
+
+// Even if the item claims no file, Radarr's file list is the source of truth.
+func TestRadarrFileIgnoresHasFileFlag(t *testing.T) {
+	srv := serve(t, map[string]string{
+		"/api/v3/moviefile": `[{"id":5,"quality":{"quality":{"id":7,"name":"Bluray-1080p"}}}]`,
+	})
+	c := New("radarr", Radarr, srv.URL, "k")
+	f, err := c.File(context.Background(), MediaItem{ID: 1})
+	if err != nil || f == nil || f.ID != 5 {
+		t.Fatalf("file = %+v, err = %v", f, err)
+	}
+}
+
+func TestRadarrNoFile(t *testing.T) {
+	srv := serve(t, map[string]string{"/api/v3/moviefile": `[]`})
+	c := New("radarr", Radarr, srv.URL, "k")
+	f, err := c.File(context.Background(), MediaItem{ID: 1})
+	if err != nil || f != nil {
+		t.Fatalf("file = %+v, err = %v", f, err)
+	}
+}
+
+// A Sonarr episode with an episodeFileId but no hasFile still counts as having a file.
+func TestSonarrFileFromEpisodeFileID(t *testing.T) {
+	srv := serve(t, map[string]string{
+		"/api/v3/parse":           `{"series":{"id":1,"title":"Show","qualityProfileId":1},"episodes":[{"id":10,"seasonNumber":1,"episodeNumber":2,"episodeFileId":100}]}`,
+		"/api/v3/episodefile/100": `{"id":100,"quality":{"quality":{"id":5,"name":"WEBDL-720p"}}}`,
+	})
+	c := New("sonarr", Sonarr, srv.URL, "k")
+	ctx := context.Background()
+	p, err := c.Parse(ctx, "Show S01E02 720p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.File(ctx, p.Items[0])
+	if err != nil || f == nil || f.ID != 100 {
+		t.Fatalf("file = %+v, err = %v", f, err)
+	}
+}
+
+func TestRadarrCurrentFilesWithoutHasFile(t *testing.T) {
+	srv := serve(t, map[string]string{"/api/v3/movie/614": `{"id":614,"movieFile":{"id":973}}`})
+	c := New("radarr", Radarr, srv.URL, "k")
+	got, err := c.CurrentFiles(context.Background(), []int{614})
+	if err != nil || got[614] != 973 {
+		t.Fatalf("got %v, err %v", got, err)
+	}
+}
