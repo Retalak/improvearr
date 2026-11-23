@@ -1,4 +1,9 @@
-# improvearr
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="improvearr" width="285">
+  </picture>
+</h1>
 
 An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades* and makes them more selective.
 
