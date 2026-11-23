@@ -113,6 +113,10 @@ Open http://localhost:7979. The UI has these tabs:
 - **Upgraded**, **Rejected** and **All releases:** history.
 - **Logs:** the activity log, updated live. You can filter it by category or text.
 
+### Release history
+
+Releases that reached a final status (upgraded, pushed, rejected, superseded, expired or failed) are deleted from the database 30 days after they were decided. The check runs once an hour and logs an `INFO` line when it removes anything. Releases that are still held or in flight are never removed, and neither are releases that count towards `max_upgrades`. A deleted release counts as new if it is seen again (failed releases stay on the blocklist).
+
 ### Activity log
 
 improvearr writes a timestamped activity log (`activity_log.file`, default `improvearr.log` next to the database). One line per event:

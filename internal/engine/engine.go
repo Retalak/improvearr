@@ -52,6 +52,8 @@ type Engine struct {
 	act       *activity.Log // nil-safe; nil discards
 	now       func() time.Time
 
+	lastPurge time.Time // when old decided releases were last purged
+
 	healthMu sync.Mutex
 	health   map[string]bool // service name -> down at the last connection check
 }
@@ -289,11 +291,38 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	for {
 		e.CheckConnections(ctx)
 		e.Tick(ctx)
+		e.PurgeOld(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// Retention is how long releases in a final status are kept in the database.
+const Retention = 30 * 24 * time.Hour
+
+// purgeEvery is how often PurgeOld actually runs; calls in between do nothing.
+const purgeEvery = time.Hour
+
+// PurgeOld deletes releases that reached a final status more than Retention
+// ago. It runs at most once per purgeEvery.
+func (e *Engine) PurgeOld(ctx context.Context) {
+	now := e.now()
+	if !e.lastPurge.IsZero() && now.Sub(e.lastPurge) < purgeEvery {
+		return
+	}
+	e.lastPurge = now
+	n, err := e.store.PurgeDecided(ctx, now.Add(-Retention))
+	if err != nil {
+		e.log.Error("purging old releases", "err", err)
+		e.act.Errorf("purging old releases: %v", err)
+		return
+	}
+	if n > 0 {
+		e.log.Info("purged old releases", "count", n)
+		e.act.Printf(activity.Info, "removed %d release(s) decided more than 30 days ago", n)
 	}
 }
 

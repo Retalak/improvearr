@@ -79,3 +79,61 @@ func TestTimeStatePersists(t *testing.T) {
 		t.Fatalf("after reopen: got %v ok=%v err=%v, want %v", got, ok, err, want)
 	}
 }
+
+func TestPurgeDecided(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "purge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	old, recent := now.Add(-31*24*time.Hour), now.Add(-29*24*time.Hour)
+	add := func(title string, st Status, decided time.Time) int64 {
+		t.Helper()
+		c := &Candidate{Instance: "s", GroupKey: "g", Source: "t", Title: title, Protocol: "torrent",
+			Status: st, FirstSeen: old, HoldUntil: old}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if st.Terminal() {
+			c.DecidedAt = &decided
+		}
+		c.StageAt = decided
+		if err := s.Save(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	oldRejected := add("old-rejected", StatusRejected, old)
+	oldFailed := add("old-failed", StatusFailed, old)
+	recentRejected := add("recent-rejected", StatusRejected, recent)
+	oldHeld := add("old-held", StatusHeld, old)
+	oldDownloading := add("old-downloading", StatusDownloading, old)
+	oldUpgrade := add("old-imported", StatusImported, old)
+	if err := s.RecordUpgrade(ctx, "s", []int{1}, oldUpgrade); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("purged %d rows, want 2", n)
+	}
+	for _, id := range []int64{oldRejected, oldFailed} {
+		if _, err := s.Get(ctx, id); err != sql.ErrNoRows {
+			t.Errorf("candidate %d should be purged, got err=%v", id, err)
+		}
+	}
+	for _, id := range []int64{recentRejected, oldHeld, oldDownloading, oldUpgrade} {
+		if _, err := s.Get(ctx, id); err != nil {
+			t.Errorf("candidate %d should be kept: %v", id, err)
+		}
+	}
+	if got, _ := s.UpgradeCount(ctx, "s", 1); got != 1 {
+		t.Errorf("upgrade count = %d, want 1", got)
+	}
+}

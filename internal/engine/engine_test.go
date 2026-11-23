@@ -648,3 +648,33 @@ func TestCheckConnectionsLogsFailures(t *testing.T) {
 		t.Fatalf("second check:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+func TestPurgeOldRunsHourly(t *testing.T) {
+	h := setup(t, "push", config.Rules{}, nil)
+	ctx := context.Background()
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL-GRP")
+	if err := h.e.store.SetStatus(ctx, c.ID, store.StatusRejected, "test"); err != nil {
+		t.Fatal(err)
+	}
+	gone := func() bool {
+		_, err := h.e.store.Get(ctx, c.ID)
+		return err != nil
+	}
+
+	// SetStatus stamps the real clock, so set the engine clock relative to it.
+	*h.now = time.Now().Add(Retention - 10*time.Minute)
+	h.e.PurgeOld(ctx) // first run: not old enough yet, kept
+	if gone() {
+		t.Fatal("release younger than Retention was purged")
+	}
+	*h.now = h.now.Add(20 * time.Minute)
+	h.e.PurgeOld(ctx) // now old enough, but within purgeEvery of the last run: skipped
+	if gone() {
+		t.Fatal("purge ran again before purgeEvery elapsed")
+	}
+	*h.now = h.now.Add(purgeEvery)
+	h.e.PurgeOld(ctx)
+	if !gone() {
+		t.Fatal("release decided more than Retention ago was not purged")
+	}
+}
