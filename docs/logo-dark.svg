@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 80" width="380" height="80">
+  <g transform="translate(0 0) scale(1.25)">
+    <rect x="4" y="4" width="56" height="56" rx="14" fill="#5d9cec"/>
+    <rect x="27" y="29" width="10" height="24" rx="5" fill="#ffffff"/>
+    <path d="M22 23 L32 13 L42 23" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="96" y="56" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="48" font-weight="600" letter-spacing="-0.5" fill="#e6edf3">improve<tspan fill="#5d9cec">arr</tspan></text>
+</svg>

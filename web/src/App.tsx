@@ -124,7 +124,10 @@ export default function App() {
   return (
     <div className="layout">
       <aside>
-        <h1>improvearr</h1>
+        <h1>
+          <img src="/logo.svg" alt="" />
+          improvearr
+        </h1>
         <nav>
           {tabs.map((t) => (
             <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
