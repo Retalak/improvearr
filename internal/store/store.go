@@ -439,6 +439,21 @@ func (s *Store) Blocked(ctx context.Context, instance, title string) (string, bo
 	return reason, err == nil, err
 }
 
+// PurgeDecided deletes candidates in a final status that were decided before
+// cutoff, and returns how many were removed. Candidates referenced by an
+// upgrade are kept, because they back the max_upgrades count.
+func (s *Store) PurgeDecided(ctx context.Context, cutoff time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM candidates
+		WHERE status NOT IN (?,?,?,?)
+		AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < ?
+		AND id NOT IN (SELECT candidate_id FROM upgrades)`,
+		StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting, unix(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Counts returns the number of candidates per status.
 func (s *Store) Counts(ctx context.Context) (map[Status]int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM candidates GROUP BY status`)
