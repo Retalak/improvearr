@@ -33,6 +33,8 @@ type fakeSonarr struct {
 	fileQual  string // its quality name
 	rejection string // permanent rejection to return from the preview
 	profile   *arr.QualityProfile
+	removed   bool // the series was deleted: its episodes 404
+	down      bool // every request fails with 500
 }
 
 func newFakeSonarr() *fakeSonarr {
@@ -62,7 +64,13 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
+	if f.down {
+		http.Error(w, "down", http.StatusInternalServerError)
+		return
+	}
 	switch {
+	case r.URL.Path == "/api/v3/episode/10" && !f.removed:
+		_ = enc.Encode(map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2})
 	case r.URL.Path == "/api/v3/system/status":
 		_ = enc.Encode(map[string]any{"version": "4.0.0"})
 	case r.URL.Path == "/api/v3/parse":
@@ -676,5 +684,64 @@ func TestPurgeOldRunsHourly(t *testing.T) {
 	h.e.PurgeOld(ctx)
 	if !gone() {
 		t.Fatal("release decided more than Retention ago was not purged")
+	}
+}
+
+func TestPurgeOldKeepsUpgrades(t *testing.T) {
+	h := setup(t, "push", config.Rules{}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+	ctx := context.Background()
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusPushed {
+		t.Fatalf("expected pushed, got %s (%s)", got.Status, got.Reason)
+	}
+	*h.now = time.Now().Add(Retention * 3)
+	h.e.PurgeOld(ctx)
+	h.get(t, c.ID) // fails the test if it was deleted
+}
+
+func TestPurgeRemovedMedia(t *testing.T) {
+	h := setup(t, "push", config.Rules{}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+	ctx := context.Background()
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusPushed {
+		t.Fatalf("expected pushed, got %s (%s)", got.Status, got.Reason)
+	}
+	exists := func() bool {
+		_, err := h.e.store.Get(ctx, c.ID)
+		return err == nil
+	}
+
+	h.e.PurgeRemoved(ctx) // the episode is still in Sonarr
+	if !exists() {
+		t.Fatal("upgrade purged while its episode is still in the library")
+	}
+
+	// Sonarr is down: nothing may be removed even though the check is due.
+	h.sonarr.down, h.sonarr.removed = true, true
+	*h.now = h.now.Add(libraryCheckEvery)
+	h.e.PurgeRemoved(ctx)
+	if !exists() {
+		t.Fatal("upgrade purged while Sonarr was unreachable")
+	}
+
+	// Back up, series deleted, but the last check was under a day ago.
+	h.sonarr.down = false
+	*h.now = h.now.Add(time.Hour)
+	h.e.PurgeRemoved(ctx)
+	if !exists() {
+		t.Fatal("library check ran again before libraryCheckEvery elapsed")
+	}
+
+	*h.now = h.now.Add(libraryCheckEvery)
+	h.e.PurgeRemoved(ctx)
+	if exists() {
+		t.Fatal("upgrade kept after its series was removed from Sonarr")
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 0 {
+		t.Fatalf("upgrade history left behind: %d", n)
 	}
 }

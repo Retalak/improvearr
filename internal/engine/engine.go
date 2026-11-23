@@ -52,7 +52,8 @@ type Engine struct {
 	act       *activity.Log // nil-safe; nil discards
 	now       func() time.Time
 
-	lastPurge time.Time // when old decided releases were last purged
+	lastPurge        time.Time // when old decided releases were last purged
+	lastLibraryCheck time.Time // when upgrades were last checked against the libraries
 
 	healthMu sync.Mutex
 	health   map[string]bool // service name -> down at the last connection check
@@ -292,6 +293,7 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 		e.CheckConnections(ctx)
 		e.Tick(ctx)
 		e.PurgeOld(ctx)
+		e.PurgeRemoved(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -300,7 +302,8 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Retention is how long releases in a final status are kept in the database.
+// Retention is how long releases in a final status other than imported or
+// pushed are kept in the database.
 const Retention = 30 * 24 * time.Hour
 
 // purgeEvery is how often PurgeOld actually runs; calls in between do nothing.
@@ -324,6 +327,75 @@ func (e *Engine) PurgeOld(ctx context.Context) {
 		e.log.Info("purged old releases", "count", n)
 		e.act.Printf(activity.Info, "removed %d release(s) decided more than 30 days ago", n)
 	}
+}
+
+// libraryCheckEvery is how often PurgeRemoved actually runs.
+const libraryCheckEvery = 24 * time.Hour
+
+// PurgeRemoved deletes imported and pushed releases whose media is no longer
+// in the *arr: every episode (Sonarr) or the movie (Radarr) they cover must be
+// gone. It runs at most once per libraryCheckEvery. An instance that does not
+// answer, or any error other than "not found", leaves its releases in place.
+func (e *Engine) PurgeRemoved(ctx context.Context) {
+	now := e.now()
+	if !e.lastLibraryCheck.IsZero() && now.Sub(e.lastLibraryCheck) < libraryCheckEvery {
+		return
+	}
+	e.lastLibraryCheck = now
+	for _, inst := range e.instances {
+		n, err := e.purgeRemovedFrom(ctx, inst)
+		if err != nil {
+			e.log.Error("checking upgrades against library", "instance", inst.Config.Name, "err", err)
+			e.act.Errorf("%s: checking upgraded releases against the library: %v", inst.Config.Name, err)
+		}
+		if n > 0 {
+			e.log.Info("purged upgrades for removed media", "instance", inst.Config.Name, "count", n)
+			e.act.Printf(activity.Info, "%s: removed %d upgraded release(s) whose show or movie is no longer in the library",
+				inst.Config.Name, n)
+		}
+	}
+}
+
+func (e *Engine) purgeRemovedFrom(ctx context.Context, inst *Instance) (int, error) {
+	cs, err := e.store.Upgraded(ctx, inst.Config.Name)
+	if err != nil || len(cs) == 0 {
+		return 0, err
+	}
+	// A wrong base URL can answer 404 for everything; only trust 404s from an
+	// *arr that answers its status endpoint.
+	if err := inst.Client.Ping(ctx); err != nil {
+		return 0, err
+	}
+	exists := map[int]bool{}
+	removed := 0
+	for i := range cs {
+		c := &cs[i]
+		if len(c.ItemIDs) == 0 {
+			continue
+		}
+		gone := true
+		for _, id := range c.ItemIDs {
+			present, ok := exists[id]
+			if !ok {
+				if present, err = inst.Client.ItemExists(ctx, id); err != nil {
+					return removed, err
+				}
+				exists[id] = present
+			}
+			if present {
+				gone = false
+				break
+			}
+		}
+		if !gone {
+			continue
+		}
+		if err := e.store.DeleteUpgraded(ctx, c.ID); err != nil {
+			return removed, err
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 // Tick advances every in-flight release, then handles holds whose delay has elapsed.
