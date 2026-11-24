@@ -1,6 +1,8 @@
 <p align="left">
-  <img src="./docs/logo-light.png#gh-light-mode-only" alt="improvearr" width="285" />
-  <img src="./docs/logo-dark.png#gh-dark-mode-only" alt="improvearr" width="285" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/logo-dark.png" />
+    <img src="./docs/logo-light.png" alt="improvearr" width="285" />
+  </picture>
 </p>
 
 An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades* and makes them more selective.
