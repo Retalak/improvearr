@@ -165,13 +165,13 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		ev.current = strings.Join(current, ", ")
 		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
 		if !v.Upgrade {
-			ev.reason = itemLabel(c.Kind, item) + ": " + v.Reason
+			ev.reason = prefixItem(c.Kind, parsed.Items, item, v.Reason)
 			return ev, nil
 		}
 		if reason, err := e.limitReached(ctx, inst, item.ID); err != nil {
 			return nil, err
 		} else if reason != "" {
-			ev.reason = itemLabel(c.Kind, item) + ": " + reason
+			ev.reason = prefixItem(c.Kind, parsed.Items, item, reason)
 			return ev, nil
 		}
 		reasons = append(reasons, v.Reason)
@@ -553,6 +553,15 @@ func itemLabel(k arr.Kind, it arr.MediaItem) string {
 		return fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
 	}
 	return it.Title
+}
+
+// prefixItem names the item a reason applies to, but only for multi-episode
+// releases: for a single movie or episode the Media column already says which.
+func prefixItem(k arr.Kind, items []arr.MediaItem, it arr.MediaItem, reason string) string {
+	if len(items) < 2 {
+		return reason
+	}
+	return itemLabel(k, it) + ": " + reason
 }
 
 func itemsLabel(k arr.Kind, items []arr.MediaItem) string {
