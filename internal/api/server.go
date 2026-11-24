@@ -134,7 +134,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		OK     bool   `json:"ok"`
 		Error  string `json:"error,omitempty"`
 	}
-	var insts, clients []instStatus
+	var insts, clients, monitoring []instStatus
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	cfg := s.cfg.Load()
@@ -158,7 +158,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 		clients = append(clients, st)
 	}
-	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts, "downloadClients": clients})
+	if tr := s.eng.Tracearr(); tr != nil {
+		st := instStatus{Name: "Tracearr", Kind: "playback", OK: true}
+		if err := tr.Ping(ctx); err != nil {
+			st.OK, st.Error = false, err.Error()
+		}
+		monitoring = append(monitoring, st)
+	}
+	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts,
+		"downloadClients": clients, "monitoring": monitoring})
 }
 
 func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {

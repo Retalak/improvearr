@@ -32,10 +32,7 @@ func (e *Engine) services() []service {
 		out = append(out, service{name: c.Name() + " (download client)", ping: c.Ping})
 	}
 	if tr := comp.tracearr; tr != nil {
-		out = append(out, service{name: "Tracearr", ping: func(ctx context.Context) error {
-			_, err := tr.Streams(ctx)
-			return err
-		}})
+		out = append(out, service{name: "Tracearr", ping: tr.Ping})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out

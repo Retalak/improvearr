@@ -88,6 +88,13 @@ func (c *Client) Streams(ctx context.Context) ([]Stream, error) {
 	return c.cached, nil
 }
 
+// Ping checks that Tracearr is reachable and the API key is accepted. A
+// successful response cached within the TTL counts as reachable.
+func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.Streams(ctx)
+	return err
+}
+
 // Normalize lowercases a title and strips punctuation for fuzzy comparisons.
 func Normalize(s string) string {
 	var b strings.Builder
