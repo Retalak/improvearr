@@ -438,7 +438,7 @@ func TestPushPlaybackGate(t *testing.T) {
 func TestDryRunHoldsIndefinitely(t *testing.T) {
 	ctx := context.Background()
 	h := setup(t, "import", config.Rules{Delay: config.Duration(time.Hour), MaxHold: config.Duration(time.Hour)}, nil)
-	inst := h.e.instances["sonarr"]
+	inst := h.e.c().instances["sonarr"]
 	inst.Config.DryRun = true
 
 	worse := h.submit(t, "Show.S01E02.1080p.WEB-DL")
@@ -471,7 +471,7 @@ func TestDryRunPushModeRespectsGates(t *testing.T) {
 	watching := true
 	h := setup(t, "push", config.Rules{Playback: config.Playback{Enabled: true, Scope: "item"}}, tracearrServer(t, &watching))
 	h.sonarr.profile.UpgradeAllowed = true
-	h.e.instances["sonarr"].Config.DryRun = true
+	h.e.c().instances["sonarr"].Config.DryRun = true
 
 	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
 	h.e.Tick(ctx)
@@ -490,7 +490,7 @@ func TestDryRunDoesNotImportOrRemove(t *testing.T) {
 	h := setup(t, "import", config.Rules{}, nil)
 	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
 	h.e.Tick(ctx) // download started before dry run was turned on
-	h.e.instances["sonarr"].Config.DryRun = true
+	h.e.c().instances["sonarr"].Config.DryRun = true
 	h.client.finishAll()
 	h.e.Tick(ctx)
 	got := h.get(t, c.ID)
@@ -511,7 +511,7 @@ func TestDryRunDoesNotImportOrRemove(t *testing.T) {
 func TestDryRunManualOverride(t *testing.T) {
 	ctx := context.Background()
 	h := setup(t, "import", config.Rules{}, nil)
-	h.e.instances["sonarr"].Config.DryRun = true
+	h.e.c().instances["sonarr"].Config.DryRun = true
 
 	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
 	h.e.Tick(ctx)
@@ -547,7 +547,7 @@ func TestDryRunManualOverride(t *testing.T) {
 func TestDryRunManualRejectRemovesDownload(t *testing.T) {
 	ctx := context.Background()
 	h := setup(t, "import", config.Rules{}, nil)
-	h.e.instances["sonarr"].Config.DryRun = true
+	h.e.c().instances["sonarr"].Config.DryRun = true
 	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
 	if _, err := h.e.Force(ctx, c.ID); err != nil {
 		t.Fatal(err)
@@ -617,10 +617,10 @@ func TestCheckConnectionsLogsFailures(t *testing.T) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	}))
 	defer radarr.Close()
-	h.e.instances["radarr"] = &Instance{Config: config.ArrInstance{Name: "radarr"}, Client: arr.New("radarr", arr.Radarr, radarr.URL, "bad")}
+	h.e.c().instances["radarr"] = &Instance{Config: config.ArrInstance{Name: "radarr"}, Client: arr.New("radarr", arr.Radarr, radarr.URL, "bad")}
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
-	h.e.tracearr = tracearr.New(down.URL, "trr_pub_x", "", 0)
+	h.e.c().tracearr = tracearr.New(down.URL, "trr_pub_x", "", 0)
 	h.client.pingErr = errors.New("qbittorrent login failed (check the username and password): 200 OK Fails.")
 
 	lines := func() []string {
