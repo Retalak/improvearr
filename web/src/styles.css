@@ -101,13 +101,12 @@ tbody.group tr.group-head > td {
   background: linear-gradient(90deg, color-mix(in srgb, var(--group) 18%, transparent), color-mix(in srgb, var(--group) 6%, transparent) 70%);
   border-bottom-color: color-mix(in srgb, var(--group) 35%, transparent);
 }
-.group-bar { display: flex; align-items: center; gap: 12px; padding: 8px 10px; }
+.group-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
 .group-chip {
-  display: inline-flex; align-items: center; gap: 5px; flex: none;
-  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
-  color: #fff; background: var(--group); border-radius: 10px; padding: 2px 9px 2px 6px;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 22px; height: 22px; border-radius: 50%; color: var(--bg); background: var(--group);
 }
-.group-chip svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.group-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .group-name { min-width: 0; }
 .group-name .sub { display: inline; margin-left: 8px; }
 .group-due {
@@ -117,7 +116,7 @@ tbody.group tr.group-head > td {
 .group-track { height: 2px; background: color-mix(in srgb, var(--group) 15%, transparent); }
 .group-track div { height: 100%; background: var(--group); box-shadow: 0 0 6px var(--group); transition: width .6s ease; }
 tbody.group-gap td { border: 0; padding: 0; height: 12px; }
-.tag.pick { background: var(--group); color: #fff; margin-right: 2px; }
+.tag.pick { background: var(--group); color: var(--bg); font-weight: 600; margin-right: 2px; }
 @media (max-width: 700px) { .group-bar { flex-wrap: wrap; } .group-name .sub { display: block; margin-left: 0; } }
 /* Media and timer are shown once in the group header, so soften the repeats. */
 tbody.group tr:not(.group-head) > td:first-child,

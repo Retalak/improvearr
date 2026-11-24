@@ -59,7 +59,8 @@ function when(c: Candidate) {
 // Held releases for the same item(s) share one delay timer on the backend (the
 // group key); when it runs out the best of them is grabbed and the rest are
 // superseded. The queue draws each such group inside a colored outline.
-const groupColors = ['#5d9cec', '#9b7bff', '#20b2aa', '#3ccf6a', '#ffa500', '#e0609e', '#d4b13a', '#ff7a59']
+// Muted hues that sit with the theme. No reds or oranges: those mean trouble elsewhere in the UI.
+const groupColors = ['#7d9cc9', '#9a8cc9', '#6aa9a4', '#86ad7e', '#c2ab6e', '#6fa8c4', '#ad92b8', '#a4a37c']
 
 interface Group {
   key: string
@@ -109,19 +110,15 @@ function GroupHead({ g }: { g: Group }) {
     <tr className="group-head">
       <td colSpan={8}>
         <div className="group-bar">
-          <span className="group-chip">
+          <span className="group-chip" title={passthrough ? 'Missing item: passed through on the next check' : 'Shared delay timer'}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="8" cy="8" r="6.25" />
               <path d="M8 4.5V8l2.5 1.5" />
             </svg>
-            {passthrough ? 'Passthrough' : 'Shared timer'}
           </span>
           <span className="group-name">
             <strong>{first.mediaTitle || '—'}</strong> {first.itemLabel}
-            <span className="sub">
-              {g.rows.length} releases · {first.instance} ·{' '}
-              {passthrough ? 'pushed on the next check' : 'the best one is grabbed, the rest superseded'}
-            </span>
+            <span className="sub">{g.rows.length} releases</span>
           </span>
           <span className="group-due">{relative(first.holdUntil)}</span>
         </div>
