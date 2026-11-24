@@ -6,9 +6,6 @@
   </picture>
 </p>
 
-Test:
-<img alt="improvearr" src="docs/logo-dark.png" />
-
 An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades* and makes them more selective.
 
 improvearr watches new releases from **Prowlarr** and **autobrr**. For each one, it asks Sonarr/Radarr whether the release would be an upgrade under your existing **quality profiles and custom formats**, then adds rules of its own:
