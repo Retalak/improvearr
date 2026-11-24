@@ -203,6 +203,12 @@ export default function App() {
     act(() => api.force(c.id))
   }
 
+  // Older rows were stored as "Insidious: …" / "S01E02: …"; the Media column already names it.
+  const reasonText = (c: Candidate) => {
+    const label = c.itemLabel || c.mediaTitle
+    return label ? c.reason.replace(`${label}: `, '') : c.reason
+  }
+
   const row = (c: Candidate, pick = false) => (
     <tr key={c.id} className="cand">
       <td className="media" data-label="Media">
@@ -227,7 +233,7 @@ export default function App() {
             top pick
           </span>
         )}
-        {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {c.reason}
+        {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {reasonText(c)}
       </td>
       <td className="actions">
         {c.status === 'held' && (
