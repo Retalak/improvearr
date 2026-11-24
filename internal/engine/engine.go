@@ -89,6 +89,9 @@ func (e *Engine) Instance(name string) (*Instance, bool) { i, ok := e.instances[
 // DownloadClients returns the configured download clients.
 func (e *Engine) DownloadClients() []download.Client { return e.clientSeq }
 
+// Tracearr returns the Tracearr client, or nil when Tracearr is not configured.
+func (e *Engine) Tracearr() *tracearr.Client { return e.tracearr }
+
 // InstancesOfKind returns all configured instances of a kind.
 func (e *Engine) InstancesOfKind(k arr.Kind) []*Instance {
 	var out []*Instance
