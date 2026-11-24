@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
@@ -43,14 +44,13 @@ type Instance struct {
 func (i *Instance) importMode() bool { return i.Config.Mode != "push" }
 
 type Engine struct {
-	store     *store.Store
-	instances map[string]*Instance
-	clients   map[string]download.Client
-	clientSeq []download.Client
-	tracearr  *tracearr.Client
-	log       *slog.Logger
-	act       *activity.Log // nil-safe; nil discards
-	now       func() time.Time
+	store *store.Store
+	comp  atomic.Pointer[components] // replaced as a whole by Update
+	log   *slog.Logger
+	act   *activity.Log // nil-safe; nil discards
+	now   func() time.Time
+
+	interval chan time.Duration // new tick intervals for Run
 
 	lastPurge        time.Time // when old decided releases were last purged
 	lastLibraryCheck time.Time // when upgrades were last checked against the libraries
@@ -72,27 +72,78 @@ func describe(c *store.Candidate) string {
 	return c.Instance + ": " + media + " — " + c.Title
 }
 
-func New(st *store.Store, insts []*Instance, clients []download.Client, tr *tracearr.Client, log *slog.Logger) *Engine {
-	e := &Engine{store: st, instances: map[string]*Instance{}, clients: map[string]download.Client{},
-		clientSeq: clients, tracearr: tr, log: log, now: time.Now}
+// components are the configured services the engine works with. A set is
+// never modified once in use: Update swaps in a new one, so a tick or request
+// that already started finishes with the set it began with.
+type components struct {
+	instances map[string]*Instance
+	clients   map[string]download.Client
+	clientSeq []download.Client
+	tracearr  *tracearr.Client
+}
+
+func newComponents(insts []*Instance, clients []download.Client, tr *tracearr.Client) *components {
+	c := &components{instances: map[string]*Instance{}, clients: map[string]download.Client{},
+		clientSeq: clients, tracearr: tr}
 	for _, i := range insts {
-		e.instances[i.Config.Name] = i
+		c.instances[i.Config.Name] = i
 	}
-	for _, c := range clients {
-		e.clients[c.Name()] = c
+	for _, dc := range clients {
+		c.clients[dc.Name()] = dc
 	}
+	return c
+}
+
+func New(st *store.Store, insts []*Instance, clients []download.Client, tr *tracearr.Client, log *slog.Logger) *Engine {
+	e := &Engine{store: st, log: log, now: time.Now, interval: make(chan time.Duration, 1)}
+	e.comp.Store(newComponents(insts, clients, tr))
 	return e
 }
 
-func (e *Engine) Instance(name string) (*Instance, bool) { i, ok := e.instances[name]; return i, ok }
+// Update replaces the Sonarr/Radarr instances, download clients and Tracearr
+// client, for a config reload. Work already in progress finishes with the old
+// set; everything after uses the new one. Instances must not be modified
+// after they are passed in.
+func (e *Engine) Update(insts []*Instance, clients []download.Client, tr *tracearr.Client) {
+	e.comp.Store(newComponents(insts, clients, tr))
+}
+
+// SetTickInterval changes how often Run ticks. The next tick is one new
+// interval from now.
+func (e *Engine) SetTickInterval(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	for {
+		select {
+		case e.interval <- d:
+			return
+		default:
+			select { // replace a value Run has not picked up yet
+			case <-e.interval:
+			default:
+			}
+		}
+	}
+}
+
+func (e *Engine) c() *components { return e.comp.Load() }
+
+func (e *Engine) Instance(name string) (*Instance, bool) {
+	i, ok := e.c().instances[name]
+	return i, ok
+}
 
 // DownloadClients returns the configured download clients.
-func (e *Engine) DownloadClients() []download.Client { return e.clientSeq }
+func (e *Engine) DownloadClients() []download.Client { return e.c().clientSeq }
+
+// Tracearr returns the Tracearr client, or nil if none is configured.
+func (e *Engine) Tracearr() *tracearr.Client { return e.c().tracearr }
 
 // InstancesOfKind returns all configured instances of a kind.
 func (e *Engine) InstancesOfKind(k arr.Kind) []*Instance {
 	var out []*Instance
-	for _, i := range e.instances {
+	for _, i := range e.c().instances {
 		if i.Client.Kind == k {
 			out = append(out, i)
 		}
@@ -102,14 +153,15 @@ func (e *Engine) InstancesOfKind(k arr.Kind) []*Instance {
 
 // clientFor picks the download client for an instance and protocol.
 func (e *Engine) clientFor(inst *Instance, protocol string) download.Client {
+	comp := e.c()
 	name := inst.Config.TorrentClient
 	if protocol == "usenet" {
 		name = inst.Config.UsenetClient
 	}
 	if name != "" {
-		return e.clients[name]
+		return comp.clients[name]
 	}
-	for _, c := range e.clientSeq {
+	for _, c := range comp.clientSeq {
 		if c.Protocol() == protocol {
 			return c
 		}
@@ -206,7 +258,7 @@ func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int) (
 
 // Submit evaluates a release against one instance and records the outcome.
 func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store.Candidate, error) {
-	inst, ok := e.instances[instName]
+	inst, ok := e.Instance(instName)
 	if !ok {
 		return nil, fmt.Errorf("unknown instance %q", instName)
 	}
@@ -294,10 +346,24 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) {
 		e.Tick(ctx)
 		e.PurgeOld(ctx)
 		e.PurgeRemoved(ctx)
+		if !e.waitTick(ctx, t) {
+			return
+		}
+	}
+}
+
+// waitTick waits for the next tick. A new interval from SetTickInterval
+// restarts the wait. It returns false once ctx ends.
+func (e *Engine) waitTick(ctx context.Context, t *time.Ticker) bool {
+	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-t.C:
+			return true
+		case d := <-e.interval:
+			t.Reset(d)
+			e.log.Info("tick interval changed", "interval", d)
 		}
 	}
 }
@@ -342,7 +408,7 @@ func (e *Engine) PurgeRemoved(ctx context.Context) {
 		return
 	}
 	e.lastLibraryCheck = now
-	for _, inst := range e.instances {
+	for _, inst := range e.c().instances {
 		n, err := e.purgeRemovedFrom(ctx, inst)
 		if err != nil {
 			e.log.Error("checking upgrades against library", "instance", inst.Config.Name, "err", err)
@@ -437,7 +503,7 @@ func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) 
 	if err != nil {
 		return nil, err
 	}
-	inst, ok := e.instances[c.Instance]
+	inst, ok := e.Instance(c.Instance)
 	if !ok {
 		return nil, fmt.Errorf("unknown instance %q", c.Instance)
 	}
@@ -478,7 +544,11 @@ func (e *Engine) Reject(ctx context.Context, id int64) error {
 
 // isPlaying asks Tracearr whether the candidate's media is currently being played.
 func (e *Engine) isPlaying(ctx context.Context, inst *Instance, c *store.Candidate) (bool, string, error) {
-	streams, err := e.tracearr.Streams(ctx)
+	tr := e.Tracearr()
+	if tr == nil {
+		return false, "", errors.New("tracearr is not configured")
+	}
+	streams, err := tr.Streams(ctx)
 	if err != nil {
 		return false, "", err
 	}

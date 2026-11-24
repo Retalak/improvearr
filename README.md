@@ -103,7 +103,7 @@ Only read-only calls go to Sonarr/Radarr, Prowlarr and Tracearr while dry run is
 
 The UI asks you to confirm both while dry run is on. Releases you force are tagged *manual*, and the cleanup that follows also happens for real: the usenet job is removed after import, and a manually grabbed download is deleted if you reject it. Instances can override the global setting (`dry_run: false` on one instance lets it go live while the others stay in dry run).
 
-When you turn dry run off and restart, holds that are already due move on right away, so many downloads can start at once. Each release is re-checked against your library before it is grabbed. Holds older than `delay` + `max_hold` expire instead of being grabbed. To start clean, reject the held releases in the Queue first.
+When you turn dry run off (no restart needed, see [Config changes](#config-changes)), holds that are already due move on right away, so many downloads can start at once. Each release is re-checked against your library before it is grabbed. Holds older than `delay` + `max_hold` expire instead of being grabbed. To start clean, reject the held releases in the Queue first.
 
 ## Running
 
@@ -118,6 +118,25 @@ Open http://localhost:7979. The UI has these tabs:
 - **Active:** downloads and pending imports, with progress and why they are waiting, plus an *Import now* button that skips the schedule and playback check.
 - **Upgraded**, **Rejected** and **All releases:** history.
 - **Logs:** the activity log, updated live. You can filter it by category or text.
+
+### Config changes
+
+improvearr checks `config.yml` for changes every 5 seconds and applies them without a restart. A change is applied once the file has stayed the same for one check, so a save isn't loaded half-written. You can also reload right away with `SIGHUP` (`kill -HUP <pid>`, or `docker kill -s HUP improvearr`). Use `-config-watch 30s` (or `IMPROVEARR_CONFIG_WATCH=30s`) to check less often, or `-config-watch 0` to reload only on `SIGHUP`. Every reload writes a `config reloaded: …` line to the activity log listing what changed.
+
+Applied without a restart:
+- `rules` (global and per instance), `dry_run`, and each instance's `mode`, `import_mode`, `torrent_client`, `usenet_client` and `download_client_id`. They apply from the next tick. A new `delay` only applies to releases queued after the change; `max_hold` applies to everything in the queue.
+- adding, removing or changing Sonarr/Radarr instances and download clients. Clients whose settings didn't change are kept, along with their logins and caches.
+- `prowlarr`. The poller restarts but doesn't poll straight away: it waits out the rest of the interval since the last poll, like it does after a restart.
+- `tracearr`, `tick_interval` and `activity_log` (a new `file` gets the entries from then on; the old file stays where it is).
+- `server.api_key`, `server.username` and `server.password`. Open UI tabs need a reload after the API key changes, and autobrr needs the new key.
+
+Need a restart: `database` and `server.listen`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
+
+A reload changes nothing if:
+- the file doesn't parse or fails validation. The error is logged and the running settings stay as they are.
+- it removes or renames an instance that still has queued or in-flight releases, or a download client that still has releases downloading or importing. Applying it would fail those releases and could leave downloads in the client that improvearr no longer tracks. Let them finish or reject them, then save the config again.
+
+If no `server.api_key` is set, the temporary key generated at start-up is kept across reloads.
 
 ### Release history
 
