@@ -61,6 +61,7 @@ export interface StatusResponse {
   counts: Partial<Record<Status, number>>
   instances: Service[]
   downloadClients: Service[] | null
+  monitoring: Service[] | null
 }
 
 export interface Service {

@@ -301,6 +301,7 @@ export default function App() {
         </nav>
         <Services title="Apps" items={status?.instances} />
         <Services title="Download clients" items={status?.downloadClients} />
+        <Services title="Monitoring" items={status?.monitoring} />
         <footer>{status?.version}</footer>
       </aside>
 
