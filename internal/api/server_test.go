@@ -6,12 +6,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/store"
+	"github.com/Retalak/improvearr/internal/tracearr"
 )
 
 func newTestServer(t *testing.T) http.Handler {
@@ -64,5 +68,50 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 		if rec, _ := get(t, h, path); rec.Code != 404 {
 			t.Errorf("GET %s = %d, want 404", path, rec.Code)
 		}
+	}
+}
+
+// /api/v1/status reports Tracearr under "monitoring", and omits it when unconfigured.
+func TestStatusMonitoring(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{}
+	cfg.Server.APIKey = "key"
+	ui := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	status := func(tr *tracearr.Client) []any {
+		t.Helper()
+		h := New(cfg, engine.New(st, nil, nil, tr, log), st, nil, ui, log, "1.2.3").Handler()
+		rec, body := get(t, h, "/api/v1/status")
+		if rec.Code != 200 {
+			t.Fatalf("status %d: %v", rec.Code, body)
+		}
+		m, _ := body["monitoring"].([]any)
+		return m
+	}
+
+	if m := status(nil); len(m) != 0 {
+		t.Fatalf("monitoring without tracearr = %v, want empty", m)
+	}
+
+	code := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+
+	m := status(tracearr.New(srv.URL, "trr_pub_x", "", 0))
+	if len(m) != 1 || m[0].(map[string]any)["name"] != "Tracearr" || m[0].(map[string]any)["ok"] != true {
+		t.Fatalf("monitoring with reachable tracearr = %v", m)
+	}
+
+	code = http.StatusUnauthorized
+	m = status(tracearr.New(srv.URL, "trr_pub_x", "", time.Nanosecond))
+	if len(m) != 1 || m[0].(map[string]any)["ok"] != false || m[0].(map[string]any)["error"] == "" {
+		t.Fatalf("monitoring with rejected key = %v", m)
 	}
 }
