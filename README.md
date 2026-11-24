@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.png">
-    <img alt="improvearr" src="">
+    <img alt="improvearr" src="docs/logo-dark.png">
   </picture>
 </p>
 
