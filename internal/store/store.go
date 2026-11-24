@@ -375,6 +375,11 @@ func (s *Store) InFlight(ctx context.Context) ([]Candidate, error) {
 	return s.query(ctx, `WHERE status IN (?,?,?) ORDER BY id`, Active[0], Active[1], Active[2])
 }
 
+// Unfinished returns candidates that are held or in flight, oldest first.
+func (s *Store) Unfinished(ctx context.Context) ([]Candidate, error) {
+	return s.query(ctx, `WHERE status IN (?,?,?,?) ORDER BY id`, StatusHeld, Active[0], Active[1], Active[2])
+}
+
 func (s *Store) SetStatus(ctx context.Context, id int64, st Status, reason string) error {
 	var decided any
 	if st.Terminal() {

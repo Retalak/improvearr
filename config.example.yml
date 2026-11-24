@@ -1,4 +1,6 @@
 # improvearr configuration. Copy to config.yml (or /config/config.yml in Docker).
+# Changes are picked up while improvearr runs (or on SIGHUP), except database and
+# server.listen, which need a restart. See "Config changes" in the README.
 
 server:
   listen: ":7979"

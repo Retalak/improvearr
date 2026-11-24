@@ -298,5 +298,49 @@ func (l *Log) Path() string {
 	if l == nil {
 		return ""
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.opts.Path
+}
+
+// Reconfigure changes the log file's path and how many rotated files are kept,
+// for a config reload. New entries go to the new file; the old file is closed
+// and left where it is, and the in-memory backlog shown in the UI is kept. If
+// the new file cannot be opened, nothing changes and the error is returned.
+func (l *Log) Reconfigure(path string, retainDays int) error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if path != l.opts.Path {
+		if dir := filepath.Dir(path); dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+		}
+		// Check the new file can be opened before letting go of the old one.
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		_ = f.Close()
+		if l.f != nil {
+			_ = l.f.Close()
+			l.f = nil
+		}
+		l.opts.Path = path
+		// As in Open, a file left over from an earlier day is rotated first.
+		if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+			if d := st.ModTime().Format("2006-01-02"); d != l.now().Format("2006-01-02") {
+				l.rotateLocked(d)
+			}
+		}
+		if err := l.openLocked(); err != nil {
+			return err
+		}
+	}
+	l.opts.RetainDays = retainDays
+	l.pruneLocked()
+	return nil
 }

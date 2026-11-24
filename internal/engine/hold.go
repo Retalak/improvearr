@@ -16,7 +16,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 	if err != nil || len(held) == 0 {
 		return err
 	}
-	inst, ok := e.instances[held[0].Instance]
+	inst, ok := e.Instance(held[0].Instance)
 	if !ok {
 		for _, c := range held {
 			_ = e.store.SetStatus(ctx, c.ID, store.StatusFailed, "instance no longer configured")
@@ -52,7 +52,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		if scheduleGated && !rules.Schedule.Allows(now) {
 			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule")
 		}
-		if !inst.importMode() && rules.Playback.Enabled && e.tracearr != nil {
+		if !inst.importMode() && rules.Playback.Enabled && e.Tracearr() != nil {
 			watching, who, err := e.isPlaying(ctx, inst, &held[0])
 			if err != nil {
 				e.act.Errorf("%s: tracearr unavailable: %v", describe(&held[0]), err)
