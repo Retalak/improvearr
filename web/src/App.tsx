@@ -204,22 +204,23 @@ export default function App() {
   }
 
   const row = (c: Candidate, pick = false) => (
-    <tr key={c.id}>
-      <td>
+    <tr key={c.id} className="cand">
+      <td className="media" data-label="Media">
         <strong>{c.mediaTitle || '—'}</strong> {c.itemLabel}
         <div className="sub">{c.instance}</div>
       </td>
       <td className="title">
-        {c.title}
+        <span className="rel">{c.title}</span>
         <div className="sub">
           {c.indexer || '—'} · {c.source} · {c.protocol} · {fmtSize(c.size)}
+          <span className="m-only"> · {c.instance}</span>
         </div>
       </td>
-      <td>{c.quality}</td>
-      <td>{c.formatScore}</td>
-      <td>{c.current || '—'}</td>
-      <td>{when(c)}</td>
-      <td>
+      <td className="quality" data-label="Quality">{c.quality}</td>
+      <td className="score" data-label="Score">{c.formatScore}</td>
+      <td className="current" data-label="Current">{c.current || '—'}</td>
+      <td className="when" data-label="When">{when(c)}</td>
+      <td className="st" data-label="Status">
         <span className={`status ${c.status}`}>{c.status}</span>
         {pick && (
           <span className="tag pick" title="Grabbed first when the shared timer runs out">
