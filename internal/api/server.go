@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
@@ -23,7 +24,7 @@ import (
 )
 
 type Server struct {
-	cfg     *config.Config
+	cfg     atomic.Pointer[config.Config] // replaced by SetConfig on reload
 	eng     *engine.Engine
 	store   *store.Store
 	act     *activity.Log
@@ -34,8 +35,15 @@ type Server struct {
 }
 
 func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
-	return &Server{cfg: cfg, eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
+	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
+	s.cfg.Store(cfg)
+	return s
 }
+
+// SetConfig replaces the config the server reads (auth, the Config page and
+// instance listing), for a config reload. The config must not be modified
+// after it is passed in.
+func (s *Server) SetConfig(cfg *config.Config) { s.cfg.Store(cfg) }
 
 // Close ends open log streams so the HTTP server can shut down promptly.
 // Register it with http.Server.RegisterOnShutdown.
@@ -71,28 +79,29 @@ func (s *Server) Handler() http.Handler {
 // the UI requires basic auth when a username is configured.
 func (s *Server) auth(next http.Handler) http.Handler {
 	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-	basicOK := func(r *http.Request) bool {
-		if s.cfg.Server.Username == "" {
+	basicOK := func(r *http.Request, srv config.Server) bool {
+		if srv.Username == "" {
 			return false
 		}
 		u, p, ok := r.BasicAuth()
-		return ok && eq(u, s.cfg.Server.Username) && eq(p, s.cfg.Server.Password)
+		return ok && eq(u, srv.Username) && eq(p, srv.Password)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := s.cfg.Load().Server
 		isAPI := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/compat/")
 		if isAPI {
 			key := r.Header.Get("X-Api-Key")
 			if key == "" {
 				key = r.URL.Query().Get("apikey")
 			}
-			if (key != "" && eq(key, s.cfg.Server.APIKey)) || basicOK(r) {
+			if (key != "" && eq(key, srv.APIKey)) || basicOK(r, srv) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
 			return
 		}
-		if s.cfg.Server.Username != "" && !basicOK(r) {
+		if srv.Username != "" && !basicOK(r, srv) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="improvearr"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -128,9 +137,13 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	var insts, clients, monitoring []instStatus
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	for _, list := range [][]config.ArrInstance{s.cfg.Sonarr, s.cfg.Radarr} {
+	cfg := s.cfg.Load()
+	for _, list := range [][]config.ArrInstance{cfg.Sonarr, cfg.Radarr} {
 		for _, ic := range list {
-			in, _ := s.eng.Instance(ic.Name)
+			in, ok := s.eng.Instance(ic.Name)
+			if !ok {
+				continue // mid-reload: the engine has not picked up this instance yet
+			}
 			st := instStatus{Name: ic.Name, Kind: string(in.Client.Kind), Mode: ic.Mode, DryRun: ic.DryRun, OK: true}
 			if err := in.Client.Ping(ctx); err != nil {
 				st.OK, st.Error = false, err.Error()
@@ -197,7 +210,7 @@ func (s *Server) rejectCandidate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 	// Secrets are tagged json:"-" in the config types, so this is safe to expose.
-	writeJSON(w, 200, s.cfg)
+	writeJSON(w, 200, s.cfg.Load())
 }
 
 // submitTo submits a release to one named instance, or to every instance of a kind.
@@ -426,7 +439,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "web UI not built: run `make ui`", http.StatusNotFound)
 		return
 	}
-	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(s.cfg.Server.APIKey) + `"}</script>`
+	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(s.cfg.Load().Server.APIKey) + `"}</script>`
 	page := strings.Replace(string(idx), "</head>", inject+"</head>", 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

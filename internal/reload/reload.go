@@ -1,0 +1,189 @@
+package reload
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Retalak/improvearr/internal/activity"
+	"github.com/Retalak/improvearr/internal/api"
+	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/store"
+)
+
+// ErrUnchanged is returned by Reload when the file holds no setting changes.
+var ErrUnchanged = errors.New("no settings changed")
+
+// Reloader applies a changed config file to the running app.
+//
+// Applied live: rules, dry_run, instance and download client settings
+// (including adding and removing them), Prowlarr, Tracearr, tick_interval,
+// activity_log, and the server's API key and username/password.
+//
+// Not applied until a restart: database and server.listen. A reload that
+// changes them logs a warning and keeps using the running values.
+//
+// A reload that fails validation, or that removes an instance or download
+// client releases in the queue still depend on, changes nothing.
+type Reloader struct {
+	Path     string
+	Log      *slog.Logger
+	Activity *activity.Log
+	Store    *store.Store
+	Engine   *engine.Engine
+	API      *api.Server
+	Builder  *Builder
+	Prowlarr *ProwlarrRunner
+
+	mu   sync.Mutex
+	cur  *config.Config
+	hash [32]byte // of the file content last loaded or tried
+}
+
+// Start records the config the app started with. raw is the file content it
+// was parsed from, so the watcher does not reload it again.
+func (r *Reloader) Start(cfg *config.Config, raw []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cur, r.hash = cfg, sha256.Sum256(raw)
+}
+
+// Current returns the config in use.
+func (r *Reloader) Current() *config.Config {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cur
+}
+
+// Reload reads the config file and applies it.
+func (r *Reloader) Reload(ctx context.Context) error {
+	raw, err := os.ReadFile(r.Path)
+	if err != nil {
+		r.Log.Error("config reload failed", "err", err)
+		r.Activity.Errorf("config reload failed, keeping the current settings: %v", err)
+		return err
+	}
+	return r.apply(ctx, raw)
+}
+
+func (r *Reloader) apply(ctx context.Context, raw []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hash = sha256.Sum256(raw)
+	err := r.applyLocked(ctx, raw)
+	switch {
+	case errors.Is(err, ErrUnchanged):
+		r.Log.Info("config file changed; no settings changed")
+	case err != nil:
+		r.Log.Error("config reload failed", "err", err)
+		r.Activity.Errorf("config reload failed, keeping the current settings: %v", err)
+	}
+	return err
+}
+
+func (r *Reloader) applyLocked(ctx context.Context, raw []byte) error {
+	old := r.cur
+	cfg, err := config.Parse(raw, r.Path)
+	if err != nil {
+		return err
+	}
+	keepGeneratedAPIKey(old, cfg)
+	restart := restartRequired(old, cfg)
+	for _, msg := range restart {
+		r.Log.Warn("config setting needs a restart", "change", msg)
+		r.Activity.Printf(activity.Info, "warning: %s; restart improvearr to apply it (still using the running value)", msg)
+	}
+	changes := Changes(old, cfg)
+	if len(changes) == 0 {
+		r.cur = cfg // keeps e.g. reformatted rules nodes; nothing else differs
+		if len(restart) > 0 {
+			return nil
+		}
+		return ErrUnchanged
+	}
+
+	if r.Store != nil {
+		unfinished, err := r.Store.Unfinished(ctx)
+		if err != nil {
+			return fmt.Errorf("checking the queue: %w", err)
+		}
+		if err := unsafeRemovals(old, cfg, unfinished); err != nil {
+			return err
+		}
+	}
+	set, err := r.Builder.Build(cfg)
+	if err != nil {
+		return err
+	}
+
+	if cfg.ActivityLog != old.ActivityLog {
+		if err := r.Activity.Reconfigure(cfg.ActivityLog.File, cfg.ActivityLog.RetainDays); err != nil {
+			r.Log.Error("activity log settings not applied", "err", err)
+			r.Activity.Errorf("activity_log not changed: %v", err)
+			cfg.ActivityLog = old.ActivityLog
+		}
+	}
+	r.Engine.Update(set.Instances, set.Clients, set.Tracearr)
+	if cfg.TickInterval != old.TickInterval {
+		r.Engine.SetTickInterval(cfg.TickInterval.D())
+	}
+	if r.API != nil {
+		r.API.SetConfig(cfg)
+	}
+	if r.Prowlarr != nil {
+		r.Prowlarr.Apply(cfg.Prowlarr)
+	}
+	r.cur = cfg
+
+	r.Log.Info("config reloaded", "changes", strings.Join(changes, "; "))
+	r.Activity.Printf(activity.Info, "config reloaded: %s", strings.Join(changes, "; "))
+	if cfg.Server.APIKey != old.Server.APIKey && cfg.Server.APIKeyGenerated {
+		r.Log.Warn("no server.api_key configured; generated a temporary one (it changes on restart)", "key", cfg.Server.APIKey)
+	}
+	return nil
+}
+
+// Watch checks the config file every interval and reloads it when its content
+// changes. A change is applied once the file has read the same on two checks
+// in a row, so a save that takes more than one write is not loaded half done.
+// A file that cannot be read (for example while an editor replaces it) is
+// skipped until it can. Watch returns when ctx ends.
+func (r *Reloader) Watch(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	var pending []byte
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		raw, err := os.ReadFile(r.Path)
+		if err != nil {
+			continue
+		}
+		h := sha256.Sum256(raw)
+		r.mu.Lock()
+		same := h == r.hash
+		r.mu.Unlock()
+		if same {
+			pending = nil
+			continue
+		}
+		if pending == nil || !bytes.Equal(pending, raw) {
+			pending = raw // changed since the last check: wait for it to settle
+			continue
+		}
+		pending = nil
+		r.Log.Info("config file changed; reloading", "path", r.Path)
+		_ = r.apply(ctx, raw)
+	}
+}
