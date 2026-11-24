@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/logo-dark.png">
-    <img src="./docs/logo-light.png" alt="improvearr" width="285">
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/logo-dark.png" />
+    <img src="./docs/logo-light.png" alt="improvearr" width="285" />
   </picture>
 </h1>
 
