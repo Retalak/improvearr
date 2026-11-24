@@ -165,6 +165,7 @@ export default function App() {
   const [rows, setRows] = useState<Candidate[]>([])
   const [config, setConfig] = useState<unknown>()
   const [error, setError] = useState<string>()
+  const [menuOpen, setMenuOpen] = useState(false)
   const current = tabs.find((t) => t.id === tab)!
 
   const load = useCallback(async () => {
@@ -258,16 +259,40 @@ export default function App() {
 
   return (
     <div className="layout">
-      <aside>
-        <h1>
-          <img src="/logo.svg" alt="" />
-          <span>
-            improve<span className="arr">arr</span>
-          </span>
-        </h1>
-        <nav>
+      <aside className={menuOpen ? 'open' : ''}>
+        <div className="brand">
+          <h1>
+            <img src="/logo.svg" alt="" />
+            <span>
+              improve<span className="arr">arr</span>
+            </span>
+          </h1>
+          <button
+            className="menu-toggle"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen}
+            aria-controls="nav"
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {menuOpen ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+            </svg>
+          </button>
+        </div>
+        <nav id="nav">
           {tabs.map((t) => (
-            <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+            <button
+              key={t.id}
+              className={tab === t.id ? 'active' : ''}
+              onClick={() => {
+                // On mobile the collapsed menu shows only the current page: tapping it opens the menu.
+                if (tab === t.id && !menuOpen) setMenuOpen(true)
+                else {
+                  setTab(t.id)
+                  setMenuOpen(false)
+                }
+              }}
+            >
               {t.label}
               {count(t) ? <span className="badge">{count(t)}</span> : null}
             </button>
