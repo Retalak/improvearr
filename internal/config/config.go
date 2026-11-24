@@ -198,6 +198,12 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Parse(raw, path)
+}
+
+// Parse validates a config document, applying defaults and per-instance
+// overrides. name is used in error messages.
+func Parse(raw []byte, name string) (*Config, error) {
 	cfg := &Config{
 		Server:       Server{Listen: ":7979"},
 		Database:     "improvearr.db",
@@ -207,7 +213,7 @@ func Load(path string) (*Config, error) {
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour)},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
 	if cfg.Server.APIKey == "" {
 		cfg.Server.APIKey = os.Getenv("IMPROVEARR_API_KEY")

@@ -23,16 +23,17 @@ type service struct {
 }
 
 func (e *Engine) services() []service {
+	comp := e.c()
 	var out []service
-	for _, in := range e.instances {
+	for _, in := range comp.instances {
 		out = append(out, service{name: in.Config.Name + " (" + string(in.Client.Kind) + ")", ping: in.Client.Ping})
 	}
-	for _, c := range e.clientSeq {
+	for _, c := range comp.clientSeq {
 		out = append(out, service{name: c.Name() + " (download client)", ping: c.Ping})
 	}
-	if e.tracearr != nil {
+	if tr := comp.tracearr; tr != nil {
 		out = append(out, service{name: "Tracearr", ping: func(ctx context.Context) error {
-			_, err := e.tracearr.Streams(ctx)
+			_, err := tr.Streams(ctx)
 			return err
 		}})
 	}
@@ -66,13 +67,13 @@ func (e *Engine) CheckConnections(ctx context.Context) {
 	e.healthMu.Lock()
 	defer e.healthMu.Unlock()
 	first := e.health == nil
-	if first {
-		e.health = map[string]bool{}
-	}
+	prev := e.health
+	// Rebuilt each check, so a service removed by a config reload is forgotten.
+	e.health = make(map[string]bool, len(svcs))
 	var connected []string
 	for i, s := range svcs {
 		err := errs[i]
-		wasDown, seen := e.health[s.name]
+		wasDown, seen := prev[s.name]
 		e.health[s.name] = err != nil
 		switch {
 		case err != nil:
