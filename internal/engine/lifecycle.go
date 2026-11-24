@@ -28,7 +28,7 @@ type importPlan struct {
 // advance moves an in-flight candidate along: downloading -> downloaded ->
 // importing -> imported. force skips the schedule and playback gates.
 func (e *Engine) advance(ctx context.Context, c *store.Candidate, force bool) error {
-	inst, ok := e.instances[c.Instance]
+	inst, ok := e.Instance(c.Instance)
 	if !ok {
 		c.Status, c.Reason = store.StatusFailed, "instance no longer configured"
 		return e.store.Save(ctx, c)
@@ -51,7 +51,7 @@ func (e *Engine) advance(ctx context.Context, c *store.Candidate, force bool) er
 }
 
 func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Candidate) error {
-	client := e.clients[c.DownloadClient]
+	client := e.c().clients[c.DownloadClient]
 	if client == nil {
 		c.Status, c.Reason = store.StatusFailed, "download client "+c.DownloadClient+" no longer configured"
 		return e.store.Save(ctx, c)
@@ -105,7 +105,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		if rules.Schedule.GatesImport() && !rules.Schedule.Allows(e.now()) {
 			return wait("outside the allowed import schedule")
 		}
-		if rules.Playback.Enabled && e.tracearr != nil {
+		if rules.Playback.Enabled && e.Tracearr() != nil {
 			watching, who, err := e.isPlaying(ctx, inst, c)
 			if err != nil {
 				return waitErr("tracearr unavailable", err)
@@ -337,11 +337,11 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 }
 
 func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteData bool) {
-	client := e.clients[c.DownloadClient]
+	client := e.c().clients[c.DownloadClient]
 	if client == nil || c.DownloadID == "" {
 		return
 	}
-	if inst, ok := e.instances[c.Instance]; ok && inst.Config.DryRun && !c.Manual {
+	if inst, ok := e.Instance(c.Instance); ok && inst.Config.DryRun && !c.Manual {
 		e.log.Info("dry run: would remove download", "client", client.Name(), "title", c.Title, "delete_data", deleteData)
 		return
 	}

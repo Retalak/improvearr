@@ -116,3 +116,32 @@ func TestNilLogIsSafe(t *testing.T) {
 		t.Fatal("nil log has entries")
 	}
 }
+
+func TestReconfigure(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(Options{Path: filepath.Join(dir, "a.log")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	l.Printf(Info, "before")
+	newPath := filepath.Join(dir, "sub", "b.log")
+	if err := l.Reconfigure(newPath, 2); err != nil {
+		t.Fatal(err)
+	}
+	l.Printf(Info, "after")
+	old, _ := os.ReadFile(filepath.Join(dir, "a.log"))
+	cur, _ := os.ReadFile(newPath)
+	if !strings.Contains(string(old), "before") || strings.Contains(string(old), "after") || !strings.Contains(string(cur), "after") {
+		t.Fatalf("old=%q new=%q", old, cur)
+	}
+	if got := l.Recent(10); len(got) != 2 {
+		t.Fatalf("backlog should be kept across the switch: %v", got)
+	}
+	if err := l.Reconfigure(filepath.Join(dir, "a.log", "nested.log"), 2); err == nil {
+		t.Fatal("unopenable path should fail")
+	}
+	if l.Path() != newPath {
+		t.Fatal("failed reconfigure should keep the current file")
+	}
+}

@@ -66,3 +66,28 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 		}
 	}
 }
+
+func TestSetConfigChangesAPIKey(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.APIKey = "key"
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ui := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	s := New(cfg, engine.New(nil, nil, nil, nil, log), nil, nil, ui, log, "1")
+	h := s.Handler()
+	code := func(key string) int {
+		req := httptest.NewRequest("GET", "/api/v1/config", nil)
+		req.Header.Set("X-Api-Key", key)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code("key") != 200 {
+		t.Fatal("old key should work before reload")
+	}
+	next := &config.Config{}
+	next.Server.APIKey = "new"
+	s.SetConfig(next)
+	if code("key") != 401 || code("new") != 200 {
+		t.Fatal("reloaded key not used")
+	}
+}
