@@ -50,7 +50,19 @@ td.title { word-break: break-all; max-width: 420px; }
 .error { background: var(--bad); color: #fff; padding: 10px; border-radius: 4px; margin-bottom: 12px; }
 .empty { color: var(--muted); }
 .config { background: var(--panel); padding: 16px; border-radius: 4px; overflow: auto; }
-@media (max-width: 700px) { .layout { flex-direction: column; } aside { width: auto; } }
+.brand { display: flex; align-items: center; justify-content: space-between; }
+.menu-toggle { display: none; background: none; border: 0; padding: 4px; color: var(--text); cursor: pointer; border-radius: 4px; }
+.menu-toggle:hover { background: var(--border); }
+.menu-toggle svg { width: 24px; height: 24px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (max-width: 700px) {
+  .layout { flex-direction: column; }
+  aside { width: auto; border-right: 0; border-bottom: 1px solid var(--border); gap: 12px; }
+  .menu-toggle { display: block; }
+  /* Collapsed: only the current page stays visible. */
+  aside:not(.open) nav button:not(.active),
+  aside:not(.open) .instances,
+  aside:not(.open) footer { display: none; }
+}
 .tag { white-space: nowrap; margin-left: 6px; font-size: 10px; text-transform: uppercase; background: var(--warn); color: #000; border-radius: 3px; padding: 0 5px; }
 .dryrun { background: rgba(255,165,0,.12); border: 1px solid var(--warn); border-radius: 4px; padding: 10px 12px; margin-bottom: 14px; }
 .dryrun code { background: rgba(0,0,0,.3); padding: 1px 4px; border-radius: 3px; }
