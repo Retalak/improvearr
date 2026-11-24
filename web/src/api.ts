@@ -23,6 +23,7 @@ export type Status =
 export interface Candidate {
   id: number
   instance: string
+  groupKey: string
   source: string
   title: string
   protocol: string
@@ -32,6 +33,8 @@ export interface Candidate {
   mediaTitle: string
   itemLabel: string
   quality: string
+  qualityRank: number
+  revision: number
   formatScore: number
   current: string
   status: Status

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { api, type Candidate, type Service, type Status, type StatusResponse } from './api'
 import Logs from './Logs'
 
@@ -55,6 +55,90 @@ function when(c: Candidate) {
       return fmtTime(c.decidedAt)
   }
 }
+
+// Held releases for the same item(s) share one delay timer on the backend (the
+// group key); when it runs out the best of them is grabbed and the rest are
+// superseded. The queue draws each such group inside a colored outline.
+// Muted hues that sit with the theme. No reds or oranges: those mean trouble elsewhere in the UI.
+const groupColors = ['#7d9cc9', '#9a8cc9', '#6aa9a4', '#86ad7e', '#c2ab6e', '#6fa8c4', '#ad92b8', '#a4a37c']
+
+interface Group {
+  key: string
+  rows: Candidate[]
+  color: string
+}
+
+function hash(s: string) {
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  return Math.abs(h)
+}
+
+// The order the engine tries a group's releases in (store.Held): the first is grabbed.
+const byPick = (a: Candidate, b: Candidate) =>
+  b.qualityRank - a.qualityRank ||
+  b.formatScore - a.formatScore ||
+  b.revision - a.revision ||
+  a.firstSeen.localeCompare(b.firstSeen)
+
+function groupRows(rows: Candidate[]): Group[] {
+  const byKey = new Map<string, Candidate[]>()
+  for (const c of rows) {
+    const key = c.groupKey || `#${c.id}`
+    byKey.set(key, [...(byKey.get(key) ?? []), c])
+  }
+  // Colors follow the key so a group keeps its color across refreshes, but no
+  // two groups on screen share one until the palette runs out.
+  const used = new Set<number>()
+  return [...byKey].map(([key, rs]) => {
+    if (rs.length < 2) return { key, rows: rs, color: '' }
+    let i = hash(key) % groupColors.length
+    for (let n = 0; used.has(i) && n < groupColors.length; n++) i = (i + 1) % groupColors.length
+    if (used.size === groupColors.length) used.clear()
+    used.add(i)
+    return { key, rows: [...rs].sort(byPick), color: groupColors[i] }
+  })
+}
+
+function GroupHead({ g }: { g: Group }) {
+  const first = g.rows[0]
+  const passthrough = g.key.startsWith('missing:')
+  const start = Math.min(...g.rows.map((c) => new Date(c.firstSeen).getTime()))
+  const end = new Date(first.holdUntil).getTime()
+  const elapsed = end > start ? Math.min(1, Math.max(0, (Date.now() - start) / (end - start))) : 1
+  return (
+    <tr className="group-head">
+      <td colSpan={8}>
+        <div className="group-bar">
+          <span className="group-chip" title={passthrough ? 'Missing item: passed through on the next check' : 'Shared delay timer'}>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" />
+              <path d="M8 4.5V8l2.5 1.5" />
+            </svg>
+          </span>
+          <span className="group-name">
+            <strong>{first.mediaTitle || '—'}</strong> {first.itemLabel}
+            <span className="sub">{g.rows.length} releases</span>
+          </span>
+          <span className="group-due">{relative(first.holdUntil)}</span>
+        </div>
+        {!passthrough && (
+          <div className="group-track" title={`${Math.round(elapsed * 100)}% of the delay elapsed`}>
+            <div style={{ width: `${elapsed * 100}%` }} />
+          </div>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+const Spacer = () => (
+  <tbody className="group-gap" aria-hidden="true">
+    <tr>
+      <td colSpan={8} />
+    </tr>
+  </tbody>
+)
 
 function Services({ title, items }: { title: string; items?: Service[] | null }) {
   if (!items?.length) return null
@@ -118,6 +202,57 @@ export default function App() {
     act(() => api.force(c.id))
   }
 
+  const row = (c: Candidate, pick = false) => (
+    <tr key={c.id}>
+      <td>
+        <strong>{c.mediaTitle || '—'}</strong> {c.itemLabel}
+        <div className="sub">{c.instance}</div>
+      </td>
+      <td className="title">
+        {c.title}
+        <div className="sub">
+          {c.indexer || '—'} · {c.source} · {c.protocol} · {fmtSize(c.size)}
+        </div>
+      </td>
+      <td>{c.quality}</td>
+      <td>{c.formatScore}</td>
+      <td>{c.current || '—'}</td>
+      <td>{when(c)}</td>
+      <td>
+        <span className={`status ${c.status}`}>{c.status}</span>
+        {pick && (
+          <span className="tag pick" title="Grabbed first when the shared timer runs out">
+            top pick
+          </span>
+        )}
+        {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {c.reason}
+      </td>
+      <td className="actions">
+        {c.status === 'held' && (
+          <button
+            onClick={() => force(c, 'grab this release')}
+            title="Grab now, skipping the delay and schedule"
+          >
+            Grab now
+          </button>
+        )}
+        {c.status === 'downloaded' && (
+          <button
+            onClick={() => force(c, 'import this release and replace the existing file')}
+            title="Import now, skipping the schedule and playback check"
+          >
+            Import now
+          </button>
+        )}
+        {['held', 'downloading', 'downloaded'].includes(c.status) && (
+          <button className="danger" onClick={() => act(() => api.reject(c.id))} title="Drop (and delete the download)">
+            Reject
+          </button>
+        )}
+      </td>
+    </tr>
+  )
+
   const count = (t: (typeof tabs)[number]) =>
     t.statuses && t.id !== 'rejected' ? t.statuses.reduce((n, s) => n + (status?.counts[s] ?? 0), 0) : 0
 
@@ -174,53 +309,24 @@ export default function App() {
                 <th />
               </tr>
             </thead>
-            <tbody>
-              {rows.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <strong>{c.mediaTitle || '—'}</strong> {c.itemLabel}
-                    <div className="sub">{c.instance}</div>
-                  </td>
-                  <td className="title">
-                    {c.title}
-                    <div className="sub">
-                      {c.indexer || '—'} · {c.source} · {c.protocol} · {fmtSize(c.size)}
-                    </div>
-                  </td>
-                  <td>{c.quality}</td>
-                  <td>{c.formatScore}</td>
-                  <td>{c.current || '—'}</td>
-                  <td>{when(c)}</td>
-                  <td>
-                    <span className={`status ${c.status}`}>{c.status}</span>
-                    {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {c.reason}
-                  </td>
-                  <td className="actions">
-                    {c.status === 'held' && (
-                      <button
-                        onClick={() => force(c, 'grab this release')}
-                        title="Grab now, skipping the delay and schedule"
-                      >
-                        Grab now
-                      </button>
-                    )}
-                    {c.status === 'downloaded' && (
-                      <button
-                        onClick={() => force(c, 'import this release and replace the existing file')}
-                        title="Import now, skipping the schedule and playback check"
-                      >
-                        Import now
-                      </button>
-                    )}
-                    {['held', 'downloading', 'downloaded'].includes(c.status) && (
-                      <button className="danger" onClick={() => act(() => api.reject(c.id))} title="Drop (and delete the download)">
-                        Reject
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+            {tab === 'queue' ? (
+              groupRows(rows).map((g, i, all) =>
+                g.color ? (
+                  <Fragment key={g.key}>
+                    {i > 0 && !all[i - 1].color && <Spacer />}
+                    <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
+                      <GroupHead g={g} />
+                      {g.rows.map((c, j) => row(c, j === 0))}
+                    </tbody>
+                    {i < all.length - 1 && <Spacer />}
+                  </Fragment>
+                ) : (
+                  <tbody key={g.key}>{row(g.rows[0])}</tbody>
+                ),
+              )
+            ) : (
+              <tbody>{rows.map((c) => row(c))}</tbody>
+            )}
           </table>
         )}
       </main>
