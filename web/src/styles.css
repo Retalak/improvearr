@@ -34,7 +34,7 @@ nav button.active { background: var(--accent); color: #fff; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
 footer { margin-top: auto; color: var(--muted); font-size: 12px; }
 main { flex: 1; padding: 20px; overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; }
 td.title { word-break: break-all; max-width: 420px; }
@@ -78,3 +78,48 @@ td.title { word-break: break-all; max-width: 420px; }
 .cat-ERROR { --cat: var(--bad); }
 .cat-INFO { --cat: #8a8a96; }
 @media (max-width: 700px) { .logline { flex-wrap: wrap; gap: 0 8px; } .logs { height: 70vh; } }
+
+/* Queue: releases sharing one delay timer (same group key) sit in a colored outline. */
+tbody.group { --g-line: 1.5px solid var(--group); }
+tbody.group td {
+  background: color-mix(in srgb, var(--group) 5%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--group) 22%, var(--border));
+  transition: background .15s;
+}
+tbody.group:hover td { background: color-mix(in srgb, var(--group) 9%, transparent); }
+tbody.group tr > td:first-child { border-left: var(--g-line); }
+tbody.group tr > td:last-child { border-right: var(--g-line); }
+tbody.group tr:first-child > td { border-top: var(--g-line); }
+tbody.group tr:last-child > td { border-bottom: var(--g-line); }
+tbody.group tr:first-child > td:first-child { border-top-left-radius: 8px; }
+tbody.group tr:first-child > td:last-child { border-top-right-radius: 8px; }
+tbody.group tr:last-child > td:first-child { border-bottom-left-radius: 8px; }
+tbody.group tr:last-child > td:last-child { border-bottom-right-radius: 8px; }
+tbody.group tr:not(:first-child) > td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--group) 55%, transparent); }
+tbody.group tr.group-head > td {
+  padding: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--group) 18%, transparent), color-mix(in srgb, var(--group) 6%, transparent) 70%);
+  border-bottom-color: color-mix(in srgb, var(--group) 35%, transparent);
+}
+.group-bar { display: flex; align-items: center; gap: 12px; padding: 8px 10px; }
+.group-chip {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  color: #fff; background: var(--group); border-radius: 10px; padding: 2px 9px 2px 6px;
+}
+.group-chip svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.group-name { min-width: 0; }
+.group-name .sub { display: inline; margin-left: 8px; }
+.group-due {
+  margin-left: auto; flex: none; font-variant-numeric: tabular-nums; font-weight: 600;
+  color: color-mix(in srgb, var(--group) 70%, #fff);
+}
+.group-track { height: 2px; background: color-mix(in srgb, var(--group) 15%, transparent); }
+.group-track div { height: 100%; background: var(--group); box-shadow: 0 0 6px var(--group); transition: width .6s ease; }
+tbody.group-gap td { border: 0; padding: 0; height: 12px; }
+.tag.pick { background: var(--group); color: #fff; margin-right: 2px; }
+@media (max-width: 700px) { .group-bar { flex-wrap: wrap; } .group-name .sub { display: block; margin-left: 0; } }
+/* Media and timer are shown once in the group header, so soften the repeats. */
+tbody.group tr:not(.group-head) > td:first-child,
+tbody.group tr:not(.group-head) > td:nth-child(6) { color: var(--muted); }
+tbody.group tr:not(.group-head) > td:first-child strong { font-weight: 500; }
