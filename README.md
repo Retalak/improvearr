@@ -13,7 +13,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 | Rule | What it does |
 |---|---|
 | **Upgrade limit** | Upgrade one episode/movie at most *N* times (`max_upgrades`). Optionally exempt propers/repacks: they're let through and don't count (`repacks_bypass_max_upgrades`). |
-| **Delay** | Hold a qualifying upgrade for a set time (`delay`) so better releases can replace it. The best release is downloaded when the hold ends. |
+| **Delay** | Hold a qualifying upgrade for a set time (`delay`) so better releases can replace it. The best release is downloaded when the hold ends. Releases at or above a quality (`delay_bypass_quality`) and/or custom format score (`delay_bypass_format_score`) can skip the wait. |
 | **Schedule** | Import (and/or start downloads) only inside allowed time windows. Timezone aware; windows can wrap past midnight. |
 | **Playback gate** | Ask **Tracearr** whether anyone is watching the episode/movie (or the series, or anything) and **don't replace the file until they stop**. |
 | **Min score gain** | Require custom-format-only upgrades to gain more than the profile's own minimum (`min_format_score_gain`). |
@@ -36,7 +36,7 @@ improvearr downloads upgrades **itself**, into a download client category Sonarr
 ```
 
 1. **Evaluate.** improvearr calls the *arr's `/api/v3/parse` to get the matched episodes or movie, the detected quality and the custom format score. It compares those with the existing file and the quality profile the way the *arrs do: quality rank (groups count as equal), cutoff, propers/repacks, `minFormatScore`, `cutoffFormatScore` and `minUpgradeFormatScore`. Then it checks the upgrade limit.
-2. **Hold.** A qualifying release is held until the delay ends. The delay starts with the first qualifying release for the item, and later releases join the same hold. The best one wins: quality rank first, then CF score, then revision.
+2. **Hold.** A qualifying release is held until the delay ends. The delay starts with the first qualifying release for the item, and later releases join the same hold. The best one wins: quality rank first, then CF score, then revision. A release that meets `delay_bypass_quality` and/or `delay_bypass_format_score` (both, when both are set) ends the hold at once, and the best release in it is grabbed on the next tick.
 3. **Download.** The winner goes to qBittorrent or SABnzbd in improvearr's own category. While it downloads, other releases for the same item wait their turn.
 4. **Import gates.** Once the download finishes, improvearr waits until the schedule allows an import and Tracearr shows nobody watching. If Tracearr can't be reached, improvearr does not import.
 5. **Validate.** improvearr asks the *arr for a manual-import preview of the download (`GET /api/v3/manualimport`). That runs the *arr's own import checks (sample, unpacking, not an upgrade, …) and reports the real file's quality and custom format score. improvearr checks the upgrade rules again against the current file. Files that fail are skipped, and temporary problems (e.g. still unpacking) are retried.

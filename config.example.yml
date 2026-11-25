@@ -96,6 +96,17 @@ rules:
   # Better releases that arrive during the hold replace it; the best one is downloaded.
   delay: 6h
 
+  # Skip the delay for releases good enough not to wait for. Off when unset.
+  # delay_bypass_quality: a quality or quality group name from the item's profile
+  # (e.g. Bluray-1080p); releases ranked at or above it in that profile skip the delay.
+  # Ignored for profiles that don't contain that name.
+  # delay_bypass_format_score: releases with at least this custom format score skip the delay.
+  # With both set, a release must meet both. A bypassing release ends its item's hold at once,
+  # and the best release in that hold is grabbed. Per-instance rules can turn either off
+  # with delay_bypass_quality: "" or delay_bypass_format_score: null.
+  # delay_bypass_quality: Bluray-1080p
+  # delay_bypass_format_score: 1000
+
   # Give up on held releases still blocked by the download schedule this long after their delay.
   max_hold: 72h
 
