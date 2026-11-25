@@ -266,10 +266,20 @@ export default function App() {
       <aside className={menuOpen ? 'open' : ''}>
         <div className="brand">
           <h1>
-            <img src="logo.svg" alt="" />
-            <span>
-              improve<span className="arr">arr</span>
-            </span>
+            <a
+              href="#queue"
+              title="Go to the queue"
+              onClick={(e) => {
+                e.preventDefault()
+                setTab('queue')
+                setMenuOpen(false)
+              }}
+            >
+              <img src="logo.svg" alt="" />
+              <span>
+                improve<span className="arr">arr</span>
+              </span>
+            </a>
           </h1>
           <button
             className="menu-toggle"
