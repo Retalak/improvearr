@@ -77,6 +77,10 @@ type Candidate struct {
 	// Manual is set once a user forces the release (Grab now / Import now). Such
 	// releases are live even in dry run, including the cleanup that follows.
 	Manual bool `json:"manual"`
+	// SkipDelay marks a proper/repack queued without the delay
+	// (repacks_skip_delay). It is due at once and does not set the group's
+	// shared delay timer for other releases of the same item(s).
+	SkipDelay bool `json:"skipDelay"`
 }
 
 type Store struct{ db *sql.DB }
@@ -115,6 +119,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	import_plan TEXT NOT NULL DEFAULT '',
 	stage_at INTEGER NOT NULL DEFAULT 0,
 	manual INTEGER NOT NULL DEFAULT 0,
+	skip_delay INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -164,6 +169,7 @@ func migrate(db *sql.DB) error {
 	added := []struct{ table, name, def string }{
 		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0"},
 		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0"},
+		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
@@ -225,13 +231,13 @@ func (s *Store) Insert(ctx context.Context, c *Candidate) error {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO candidates (instance, group_key, source, title, download_url, magnet_url, protocol,
 			indexer, size, publish_date, media_title, item_ids, item_label, quality, quality_rank, revision,
-			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at, skip_delay)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(instance, title, indexer) DO NOTHING`,
 		c.Instance, c.GroupKey, c.Source, c.Title, c.DownloadURL, c.MagnetURL, c.Protocol,
 		c.Indexer, c.Size, unix(c.PublishDate), c.MediaTitle, string(ids), c.ItemLabel, c.Quality, c.QualityRank,
 		c.Revision, c.FormatScore, c.CurrentLabel, c.Status, c.Reason, unix(c.FirstSeen), unix(c.HoldUntil),
-		unixPtr(c.DecidedAt), unix(c.StageAt))
+		unixPtr(c.DecidedAt), unix(c.StageAt), c.SkipDelay)
 	if err != nil {
 		return err
 	}
@@ -258,7 +264,7 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -273,7 +279,7 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
@@ -332,11 +338,14 @@ func (s *Store) Get(ctx context.Context, id int64) (*Candidate, error) {
 	return &cs[0], nil
 }
 
-// GroupHoldUntil returns the hold deadline already set for a group's held candidates.
+// GroupHoldUntil returns the hold deadline already set for a group's held
+// candidates. Releases queued with SkipDelay don't count: they don't start the
+// shared delay timer.
 func (s *Store) GroupHoldUntil(ctx context.Context, groupKey string) (time.Time, bool, error) {
 	var t sql.NullInt64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT MIN(hold_until) FROM candidates WHERE group_key=? AND status=?`, groupKey, StatusHeld).Scan(&t)
+		`SELECT MIN(hold_until) FROM candidates WHERE group_key=? AND status=? AND skip_delay=0`,
+		groupKey, StatusHeld).Scan(&t)
 	return fromUnix(t.Int64), t.Valid, err
 }
 
@@ -400,10 +409,11 @@ func (s *Store) SetStatus(ctx context.Context, id int64, st Status, reason strin
 	return err
 }
 
-// SetGroupReason annotates every held candidate in a group (e.g. "outside schedule").
-func (s *Store) SetGroupReason(ctx context.Context, groupKey, reason string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET reason=? WHERE group_key=? AND status=?`,
-		reason, groupKey, StatusHeld)
+// SetGroupReason annotates a group's held candidates whose hold ended by due
+// (e.g. "outside schedule"); those still waiting out their delay keep theirs.
+func (s *Store) SetGroupReason(ctx context.Context, groupKey, reason string, due time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET reason=? WHERE group_key=? AND status=? AND hold_until<=?`,
+		reason, groupKey, StatusHeld, unix(due))
 	return err
 }
 
@@ -412,6 +422,16 @@ func (s *Store) SupersedeGroup(ctx context.Context, groupKey string, winner int6
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?
 		WHERE group_key=? AND status=? AND id<>?`,
 		StatusSuperseded, "a better release was chosen", unix(time.Now()), groupKey, StatusHeld, winner)
+	return err
+}
+
+// SupersedeDue is SupersedeGroup limited to held candidates whose hold ended
+// by now. Releases still waiting out their delay stay held, to be re-checked
+// against the library once the winner is done.
+func (s *Store) SupersedeDue(ctx context.Context, groupKey string, winner int64, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?
+		WHERE group_key=? AND status=? AND id<>? AND hold_until<=?`,
+		StatusSuperseded, "a better release was chosen", unix(time.Now()), groupKey, StatusHeld, winner, unix(now))
 	return err
 }
 

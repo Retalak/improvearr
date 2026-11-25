@@ -109,8 +109,12 @@ function groupRows(rows: Candidate[]): Group[] {
 function GroupHead({ g }: { g: Group }) {
   const first = g.rows[0]
   const passthrough = g.key.startsWith('missing:')
-  const start = Math.min(...g.rows.map((c) => new Date(c.firstSeen).getTime()))
-  const end = new Date(first.holdUntil).getTime()
+  // Propers/repacks that skip the delay are due at once and don't set the shared timer.
+  const timed = g.rows.filter((c) => !c.skipDelay)
+  const timer = timed.length ? timed : g.rows
+  const start = Math.min(...timer.map((c) => new Date(c.firstSeen).getTime()))
+  const due = timer[0].holdUntil
+  const end = new Date(due).getTime()
   const elapsed = end > start ? Math.min(1, Math.max(0, (Date.now() - start) / (end - start))) : 1
   return (
     <tr className="group-head">
@@ -126,7 +130,7 @@ function GroupHead({ g }: { g: Group }) {
             <strong>{first.mediaTitle || '—'}</strong> {first.itemLabel}
             <span className="sub">{g.rows.length} releases</span>
           </span>
-          <span className="group-due">{relative(first.holdUntil)}</span>
+          <span className="group-due">{relative(due)}</span>
         </div>
         {!passthrough && (
           <div className="group-track" title={`${Math.round(elapsed * 100)}% of the delay elapsed`}>
