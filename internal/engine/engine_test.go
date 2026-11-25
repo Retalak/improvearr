@@ -986,3 +986,46 @@ func TestDelayBypassReleasesHeldGroup(t *testing.T) {
 		t.Fatalf("expected the GOOD release pushed, got %v", h.sonarr.pushed)
 	}
 }
+
+func TestQualityProfilesFilter(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "push", config.Rules{QualityProfiles: []string{"Anime"}}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if c.Status != store.StatusRejected || !strings.Contains(c.Reason, "quality_profiles") {
+		t.Fatalf("profile %q is not listed, expected a rejection, got %s (%s)", h.sonarr.profile.Name, c.Status, c.Reason)
+	}
+
+	for _, sel := range []string{strings.ToUpper(h.sonarr.profile.Name), "1"} { // by name, any case, or by ID
+		h.e.c().instances["sonarr"].Config.Rules.QualityProfiles = []string{"Anime", sel}
+		if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD."+sel); c.Status == store.StatusRejected {
+			t.Fatalf("profile selected by %q should be upgraded, got %s (%s)", sel, c.Status, c.Reason)
+		}
+		h.e.Tick(ctx)
+	}
+	if len(h.sonarr.pushed) != 2 {
+		t.Fatalf("expected an upgrade pushed for each selection, got %v", h.sonarr.pushed)
+	}
+}
+
+func TestQualityProfilesFilterBeforeImport(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("expected downloading, got %s (%s)", got.Status, got.Reason)
+	}
+
+	// The setting changes while the release downloads: it must not be imported.
+	h.e.c().instances["sonarr"].Config.Rules.QualityProfiles = []string{"Anime"}
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusRejected || !strings.Contains(got.Reason, "quality_profiles") {
+		t.Fatalf("expected rejection before import, got %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.imports) != 0 {
+		t.Fatal("imported for an unlisted profile")
+	}
+}

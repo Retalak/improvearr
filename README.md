@@ -12,6 +12,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 | Rule | What it does |
 |---|---|
+| **Quality profiles** | Only upgrade items that use the listed quality profiles, by name or ID (`quality_profiles`). Default: every profile. |
 | **Upgrade limit** | Upgrade one episode/movie at most *N* times (`max_upgrades`). Optionally exempt propers/repacks: they're let through and don't count (`repacks_bypass_max_upgrades`). |
 | **Delay** | Hold a qualifying upgrade for a set time (`delay`) so better releases can replace it. The best release is downloaded when the hold ends. Optionally grab propers/repacks right away (`repacks_skip_delay`); the schedule and playback gate still apply. Releases at or above a quality (`delay_bypass_quality`) and/or custom format score (`delay_bypass_format_score`) can skip the wait too. |
 | **Schedule** | Import (and/or start downloads) only inside allowed time windows. Timezone aware; windows can wrap past midnight. |
