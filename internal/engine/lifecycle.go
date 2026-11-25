@@ -141,6 +141,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	if err != nil {
 		return waitErr("loading quality profile", err)
 	}
+	excluded := profileExcluded(inst, parsed.Media.QualityProfileID, profile)
 	var ids []int
 	for _, it := range preview {
 		ids = append(ids, it.ItemIDs()...)
@@ -181,6 +182,10 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 			fid := current[id]
 			if fid == 0 {
 				continue // nothing to replace; importing fills a gap
+			}
+			if excluded != "" {
+				plan.Skipped, ok = append(plan.Skipped, name+": "+excluded), false
+				break
 			}
 			f, seen := files[fid]
 			if !seen {
