@@ -185,6 +185,7 @@ type evaluation struct {
 	ok      bool   // qualifies as an upgrade under all rules except timing
 	current string // label of the existing file(s)
 	repacks []int  // item IDs for which the release is a proper/repack of the existing file
+	repack  bool   // the release is a proper/repack for every item that has a file
 }
 
 func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*evaluation, error) {
@@ -241,6 +242,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		reasons = append(reasons, fmt.Sprintf("%d of %d episodes missing", len(parsed.Items)-withFile, len(parsed.Items)))
 	}
 	ev.ok = true
+	ev.repack = len(ev.repacks) == withFile
 	ev.reason = reasons[0]
 	if len(reasons) > 1 {
 		ev.reason += fmt.Sprintf(" (+%d more)", len(reasons)-1)
@@ -313,6 +315,11 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	switch {
 	case blocked:
 		c.Status, c.Reason = store.StatusRejected, "blocklisted: "+blockReason
+	case ev.ok && ev.repack && rules.RepacksSkipDelay:
+		// Due now, without starting or joining the group's delay timer; the
+		// schedule and playback gates still apply when it is grabbed.
+		c.Status, c.SkipDelay = store.StatusHeld, true
+		c.Reason += " (skips the delay)"
 	case ev.ok:
 		c.Status = store.StatusHeld
 		c.HoldUntil = now.Add(rules.Delay.D())
