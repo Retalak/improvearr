@@ -75,7 +75,7 @@ The time of the last poll is saved in the database. After a restart, improvearr 
 
 Pick one of two options:
 
-- **Sonarr/Radarr action (simplest).** Add a Sonarr or Radarr action, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` (connection test) and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise.
+- **Sonarr/Radarr action (simplest).** Add a Sonarr or Radarr action, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` (connection test) and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise. With a [`url_base`](#reverse-proxy), include it: `http://improvearr:7979/improvearr/compat/<instance-name>`.
 - **Webhook action.** Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
   ```json
   {"release_name":"{{ .TorrentName }}","download_url":"{{ .TorrentUrl }}","magnet":"{{ .MagnetURI }}",
@@ -119,6 +119,38 @@ Open http://localhost:7979. The UI has these tabs:
 - **Upgraded**, **Rejected** and **All releases:** history.
 - **Logs:** the activity log, updated live. You can filter it by category or text.
 
+### Reverse proxy
+
+On its own subdomain (`improvearr.example.com`), improvearr needs no extra settings. To serve it under a sub path such as `https://example.com/improvearr/`, set `url_base` and have the proxy pass the path through unchanged:
+
+```yaml
+server:
+  url_base: /improvearr   # or IMPROVEARR_URL_BASE=/improvearr
+```
+
+Everything then lives under the base: the UI, `/improvearr/api/v1/...` and `/improvearr/compat/<instance>/...`, so update autobrr and other webhook URLs to include it. Requests outside the base get a 404. Changing `url_base` needs a restart.
+
+nginx (note: no trailing slash on `proxy_pass`, so the `/improvearr` prefix is kept):
+
+```nginx
+location /improvearr/ {
+    proxy_pass http://improvearr:7979;
+    proxy_set_header Host $host;
+    proxy_http_version 1.1;
+    proxy_read_timeout 1h;   # keeps the live Logs stream open
+}
+```
+
+Caddy:
+
+```caddy
+handle /improvearr* {
+    reverse_proxy improvearr:7979
+}
+```
+
+Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, it must still pass the `Authorization` header through when improvearr's `server.username`/`password` is set. The webhook and compat endpoints always need improvearr's API key.
+
 ### Config changes
 
 improvearr checks `config.yml` for changes every 5 seconds and applies them without a restart. A change is applied once the file has stayed the same for one check, so a save isn't loaded half-written. You can also reload right away with `SIGHUP` (`kill -HUP <pid>`, or `docker kill -s HUP improvearr`). Use `-config-watch 30s` (or `IMPROVEARR_CONFIG_WATCH=30s`) to check less often, or `-config-watch 0` to reload only on `SIGHUP`. Every reload writes a `config reloaded: …` line to the activity log listing what changed.
@@ -130,7 +162,7 @@ Applied without a restart:
 - `tracearr`, `tick_interval` and `activity_log` (a new `file` gets the entries from then on; the old file stays where it is).
 - `server.api_key`, `server.username` and `server.password`. Open UI tabs need a reload after the API key changes, and autobrr needs the new key.
 
-Need a restart: `database` and `server.listen`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
+Need a restart: `database`, `server.listen` and `server.url_base`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
 
 A reload changes nothing if:
 - the file doesn't parse or fails validation. The error is logged and the running settings stay as they are.
