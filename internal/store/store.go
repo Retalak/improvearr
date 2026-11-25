@@ -349,6 +349,13 @@ func (s *Store) GroupHoldUntil(ctx context.Context, groupKey string) (time.Time,
 	return fromUnix(t.Int64), t.Valid, err
 }
 
+// SetGroupHoldUntil moves the hold deadline of a group's held candidates.
+func (s *Store) SetGroupHoldUntil(ctx context.Context, groupKey string, t time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET hold_until=? WHERE group_key=? AND status=?`,
+		unix(t), groupKey, StatusHeld)
+	return err
+}
+
 // GroupBusy reports whether a group has a release in flight (downloading/importing).
 func (s *Store) GroupBusy(ctx context.Context, groupKey string) (bool, error) {
 	var n int

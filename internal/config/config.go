@@ -139,6 +139,13 @@ type Rules struct {
 	// Delay holds a qualifying upgrade this long (measured from the first qualifying
 	// release for the item) so a better release can supersede it.
 	Delay Duration `yaml:"delay" json:"delay"`
+	// DelayBypassQuality skips the delay for releases of this quality or better, ranked
+	// by the item's quality profile. It names a quality ("Bluray-1080p") or a quality
+	// group ("WEB 1080p") from the profile. Empty = off.
+	DelayBypassQuality string `yaml:"delay_bypass_quality" json:"delay_bypass_quality,omitempty"`
+	// DelayBypassFormatScore skips the delay for releases with at least this custom
+	// format score. nil = off. With DelayBypassQuality also set, a release must meet both.
+	DelayBypassFormatScore *int `yaml:"delay_bypass_format_score" json:"delay_bypass_format_score,omitempty"`
 	// MaxHold drops held candidates that still could not be pushed (schedule/playback)
 	// this long after their delay elapsed. 0 = keep forever.
 	MaxHold Duration `yaml:"max_hold" json:"max_hold"`
@@ -281,7 +288,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 			if inst.DryRunOverride != nil {
 				inst.DryRun = *inst.DryRunOverride
 			}
-			inst.Rules = cfg.Rules // start from the global rules...
+			inst.Rules = cfg.Rules.clone() // start from the global rules...
 			if !inst.RulesNode.IsZero() {
 				// ...and decode the instance's overrides on top, field by field.
 				if err := inst.RulesNode.Decode(&inst.Rules); err != nil {
@@ -313,6 +320,16 @@ func Parse(raw []byte, name string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// clone copies r so decoding instance overrides into the copy can't change r
+// through a shared pointer.
+func (r Rules) clone() Rules {
+	if r.DelayBypassFormatScore != nil {
+		v := *r.DelayBypassFormatScore
+		r.DelayBypassFormatScore = &v
+	}
+	return r
 }
 
 // Validate checks rule values that would otherwise fail at runtime.
