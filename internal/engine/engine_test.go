@@ -926,3 +926,63 @@ func TestPurgeRemovedMedia(t *testing.T) {
 		t.Fatalf("upgrade history left behind: %d", n)
 	}
 }
+
+func TestDelayBypass(t *testing.T) {
+	score := func(n int) *int { return &n }
+	cases := []struct {
+		name    string
+		quality string
+		score   *int
+		title   string
+		skip    bool
+	}{
+		{"quality met", "WEBDL-1080p", nil, "Show.S01E02.1080p.WEB-DL", true},
+		{"quality not met", "WEBDL-1080p", nil, "Show.S01E02.720p.WEB-DL.GOOD", false},
+		{"quality group name", "720p", nil, "Show.S01E02.720p.WEB-DL.GOOD", true},
+		{"quality not in profile", "Remux-2160p", nil, "Show.S01E02.1080p.WEB-DL", false},
+		{"score met", "", score(50), "Show.S01E02.720p.WEB-DL.GOOD", true},
+		{"score not met", "", score(50), "Show.S01E02.1080p.WEB-DL", false},
+		{"both met", "WEBDL-1080p", score(50), "Show.S01E02.1080p.WEB-DL.GOOD", true},
+		{"both: only quality met", "WEBDL-1080p", score(50), "Show.S01E02.1080p.WEB-DL", false},
+		{"both: only score met", "WEBDL-1080p", score(50), "Show.S01E02.720p.WEB-DL.GOOD", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := setup(t, "push", config.Rules{Delay: config.Duration(6 * time.Hour),
+				DelayBypassQuality: tc.quality, DelayBypassFormatScore: tc.score}, nil)
+			h.sonarr.profile.UpgradeAllowed = true
+
+			c := h.submit(t, tc.title)
+			if c.Status != store.StatusHeld {
+				t.Fatalf("expected held, got %s (%s)", c.Status, c.Reason)
+			}
+			h.e.Tick(ctx)
+			if pushed := len(h.sonarr.pushed) == 1; pushed != tc.skip {
+				t.Fatalf("skip delay: want %v, pushed %v (%s)", tc.skip, h.sonarr.pushed, c.Reason)
+			}
+			if got := strings.Contains(c.Reason, "delay skipped"); got != tc.skip {
+				t.Fatalf("reason %q: want delay skipped = %v", c.Reason, tc.skip)
+			}
+		})
+	}
+}
+
+func TestDelayBypassReleasesHeldGroup(t *testing.T) {
+	ctx := context.Background()
+	minScore := 50
+	h := setup(t, "push", config.Rules{Delay: config.Duration(6 * time.Hour), DelayBypassFormatScore: &minScore}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+
+	h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatalf("pushed before the delay: %v", h.sonarr.pushed)
+	}
+	// A release that skips the delay makes the whole hold due; the best one wins.
+	h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD")
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 1 || h.sonarr.pushed[0] != "Show.S01E02.1080p.WEB-DL.GOOD" {
+		t.Fatalf("expected the GOOD release pushed, got %v", h.sonarr.pushed)
+	}
+}

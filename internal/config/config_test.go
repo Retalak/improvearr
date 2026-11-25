@@ -77,3 +77,29 @@ func TestURLBase(t *testing.T) {
 		t.Errorf("IMPROVEARR_URL_BASE not used: %v %v", cfg, err)
 	}
 }
+
+func TestDelayBypassOverride(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yml")
+	_ = os.WriteFile(p, []byte(`rules:
+  delay_bypass_quality: Bluray-1080p
+  delay_bypass_format_score: 100
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, rules: {delay_bypass_format_score: 50}}
+  - {name: c, url: http://c, api_key: k, mode: push, rules: {delay_bypass_quality: "", delay_bypass_format_score: null}}
+`), 0o600)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, c := cfg.Sonarr[0].Rules, cfg.Sonarr[1].Rules, cfg.Sonarr[2].Rules
+	if *cfg.Rules.DelayBypassFormatScore != 100 || *a.DelayBypassFormatScore != 100 || a.DelayBypassQuality != "Bluray-1080p" {
+		t.Fatalf("global/a: got %d, %d %q", *cfg.Rules.DelayBypassFormatScore, *a.DelayBypassFormatScore, a.DelayBypassQuality)
+	}
+	if *b.DelayBypassFormatScore != 50 || b.DelayBypassQuality != "Bluray-1080p" {
+		t.Fatalf("b: got %d %q", *b.DelayBypassFormatScore, b.DelayBypassQuality)
+	}
+	if c.DelayBypassFormatScore != nil || c.DelayBypassQuality != "" {
+		t.Fatalf("c: expected both off, got %v %q", c.DelayBypassFormatScore, c.DelayBypassQuality)
+	}
+}
