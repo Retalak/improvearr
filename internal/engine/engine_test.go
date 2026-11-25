@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -48,8 +49,16 @@ func qualityFor(title string) (int, string) {
 	return 5, "WEBDL-720p"
 }
 
-func qualityJSON(id int, name string) map[string]any {
-	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": 1}}
+// revisionFor gives titles containing "PROPER" revision 2 (a proper of the same quality).
+func revisionFor(title string) int {
+	if strings.Contains(title, "PROPER") {
+		return 2
+	}
+	return 1
+}
+
+func qualityJSON(id int, name string, rev int) map[string]any {
+	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": rev}}
 }
 
 func scoreFor(title string) int {
@@ -78,7 +87,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		qid, qname := qualityFor(title)
 		_ = enc.Encode(map[string]any{
 			"title":             title,
-			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname)},
+			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname, revisionFor(title))},
 			"series":            map[string]any{"id": 1, "title": "Show", "tvdbId": 42, "qualityProfileId": 1},
 			"episodes":          []any{map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}},
 			"customFormatScore": scoreFor(title),
@@ -86,7 +95,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/v3/episodefile/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/v3/episodefile/"))
 		qid, _ := qualityFor(f.fileQual)
-		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual), "customFormatScore": 0})
+		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual, 1), "customFormatScore": 0})
 	case r.URL.Path == "/api/v3/episode":
 		_ = enc.Encode([]any{map[string]any{"id": 10, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}})
 	case r.URL.Path == "/api/v3/qualityprofile/1":
@@ -107,7 +116,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = enc.Encode([]any{map[string]any{
 			"path": folder + "/ep.mkv", "name": "ep.mkv", "series": map[string]any{"id": 1},
-			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname),
+			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname, revisionFor(name)),
 			"languages": []any{map[string]any{"id": 1, "name": "English"}}, "customFormatScore": scoreFor(name),
 			"rejections": rej,
 		}})
@@ -288,7 +297,7 @@ func TestImportModeFullLifecycle(t *testing.T) {
 		h.sonarr.imports[0][0].SeriesID != 1 || h.sonarr.imports[0][0].EpisodeIDs[0] != 10 {
 		t.Fatalf("unexpected import command: %+v", h.sonarr.imports)
 	}
-	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 1 {
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 1 {
 		t.Fatalf("expected 1 recorded upgrade, got %d", n)
 	}
 	if len(h.client.removed) != 0 {
@@ -409,6 +418,67 @@ func TestPushMaxUpgradesAndSchedule(t *testing.T) {
 	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
 		!strings.Contains(c.Reason, "limit") {
 		t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+	}
+}
+
+func TestRepacksBypassMaxUpgrades(t *testing.T) {
+	for _, bypass := range []bool{false, true} {
+		t.Run(fmt.Sprint("bypass=", bypass), func(t *testing.T) {
+			ctx := context.Background()
+			h := setup(t, "push", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: bypass}, nil)
+			h.sonarr.profile.UpgradeAllowed = true
+
+			// The fake keeps reporting the 720p file, so a 720p PROPER is always a repack of it.
+			const repack = "Show.S01E02.720p.WEB-DL.PROPER"
+			if !bypass {
+				h.submit(t, "Show.S01E02.1080p.WEB-DL")
+				h.e.Tick(ctx)
+				if c := h.submit(t, repack); c.Status != store.StatusRejected || !strings.Contains(c.Reason, "limit") {
+					t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+				}
+				return
+			}
+			// Repacks get through at the limit and don't use it up.
+			for _, title := range []string{repack, "Show.S01E02.1080p.WEB-DL", repack + ".2"} {
+				if c := h.submit(t, title); c.Status != store.StatusHeld {
+					t.Fatalf("%s: expected held, got %s (%s)", title, c.Status, c.Reason)
+				}
+				h.e.Tick(ctx)
+			}
+			if len(h.sonarr.pushed) != 3 {
+				t.Fatalf("expected 3 pushes, got %v", h.sonarr.pushed)
+			}
+			if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, true); n != 1 {
+				t.Fatalf("expected 1 counted upgrade, got %d", n)
+			}
+			// Other upgrades are still limited.
+			if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
+				!strings.Contains(c.Reason, "limit reached (1/1)") {
+				t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+			}
+		})
+	}
+}
+
+func TestImportRepackNotCounted(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: true}, nil)
+
+	c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	h.e.Tick(ctx) // starts the download
+	h.client.finishAll()
+	h.e.Tick(ctx) // imports it
+	if got := h.get(t, c.ID); got.Status != store.StatusImported {
+		t.Fatalf("expected imported, got %s (%s)", got.Status, got.Reason)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 1 {
+		t.Fatalf("expected the repack recorded, got %d", n)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, true); n != 0 {
+		t.Fatalf("the repack should not count toward max_upgrades, got %d", n)
+	}
+	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL"); c.Status != store.StatusHeld {
+		t.Fatalf("a quality upgrade should still be allowed, got %s (%s)", c.Status, c.Reason)
 	}
 }
 
@@ -741,7 +811,7 @@ func TestPurgeRemovedMedia(t *testing.T) {
 	if exists() {
 		t.Fatal("upgrade kept after its series was removed from Sonarr")
 	}
-	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 0 {
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 0 {
 		t.Fatalf("upgrade history left behind: %d", n)
 	}
 }

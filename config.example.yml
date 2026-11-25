@@ -60,6 +60,7 @@ sonarr:
     # usenet_client: sabnzbd
     # rules:                  # optional per-instance overrides of the global rules
     #   max_upgrades: 1
+    #   repacks_bypass_max_upgrades: true
 
 radarr:
   - name: radarr
@@ -86,6 +87,10 @@ tracearr:
 rules:
   # Never upgrade the same episode/movie more than this many times via improvearr (0 = unlimited).
   max_upgrades: 3
+
+  # Let propers/repacks of the existing file's quality through even after max_upgrades is reached,
+  # and don't count them toward it. Default false.
+  repacks_bypass_max_upgrades: false
 
   # Hold a qualifying upgrade this long, starting from the first qualifying release for that item.
   # Better releases that arrive during the hold replace it; the best one is downloaded.
