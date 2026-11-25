@@ -10,16 +10,27 @@ An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades*
 
 improvearr watches new releases from **Prowlarr** and **autobrr**. For each one, it asks Sonarr/Radarr whether the release would be an upgrade under your existing **quality profiles and custom formats**, then adds rules of its own:
 
-| Rule | What it does |
-|---|---|
-| **Quality profiles** | Only upgrade items that use the listed quality profiles, by name or ID (`quality_profiles`). Default: every profile. |
-| **Upgrade limit** | Upgrade one episode/movie at most *N* times (`max_upgrades`). Optionally exempt propers/repacks: they're let through and don't count (`repacks_bypass_max_upgrades`). |
-| **Delay** | Hold a qualifying upgrade for a set time (`delay`) so better releases can replace it. The best release is downloaded when the hold ends. Optionally grab propers/repacks right away (`repacks_skip_delay`); the schedule and playback gate still apply. Releases at or above a quality (`delay_bypass_quality`) and/or custom format score (`delay_bypass_format_score`) can skip the wait too. |
-| **Schedule** | Import (and/or start downloads) only inside allowed time windows. Timezone aware; windows can wrap past midnight. |
-| **Playback gate** | Ask **Tracearr** whether anyone is watching the episode/movie (or the series, or anything) and **don't replace the file until they stop**. |
-| **Min score gain** | Require custom-format-only upgrades to gain more than the profile's own minimum (`min_format_score_gain`). |
+| Rule | What it does | Default | Example |
+|---|---|---|---|
+| `quality_profiles` | Only upgrade items that use one of these quality profiles, matched by name (case-insensitive) or ID. Items without a file are unaffected (see `missing`). `[]` in an instance re-enables every profile. | unset (every profile) | `["HD-1080p", "Ultra-HD", 4]` |
+| `max_upgrades` | Upgrade one episode/movie at most *N* times through improvearr. `0` = unlimited. | `0` | `3` |
+| `repacks_bypass_max_upgrades` | Let propers/repacks of the existing file's quality through even once `max_upgrades` is reached, and don't count them toward it. | `false` | `true` |
+| `delay` | Hold a qualifying upgrade this long, from the first qualifying release for the item, so better releases can replace it. The best release is downloaded when the hold ends. `0` = no hold. | `0` | `6h` |
+| `repacks_skip_delay` | Grab propers/repacks of the existing file's quality right away. The schedule and playback gate still apply. | `false` | `true` |
+| `delay_bypass_quality` | Releases at or above this quality (or quality group) in the item's profile skip the delay. Ignored for profiles that don't contain it. `""` turns it off in an instance. | unset (off) | `Bluray-1080p` |
+| `delay_bypass_format_score` | Releases with at least this custom format score skip the delay. With `delay_bypass_quality` also set, a release must meet both. `null` turns it off in an instance. | unset (off) | `1000` |
+| `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. `0` = keep forever. | `0` | `72h` |
+| `schedule.gate` | What the time windows restrict: `import`, `download` or `both`. | `import` | `both` |
+| `schedule.timezone` | IANA timezone the windows are in. | system local time | `Europe/London` |
+| `schedule.windows` | Allowed time windows, each with `start`/`end` (`HH:MM`) and optional `days` (`mon`…`sun`, default every day). A window whose `end` is before its `start` wraps past midnight. No windows = any time. | none (any time) | `[{days: [sat, sun], start: "22:00", end: "06:00"}]` |
+| `playback.enabled` | Ask **Tracearr** whether anyone is watching and **don't replace the file (or push) until they stop**. If Tracearr can't be reached, nothing is imported. | `false` | `true` |
+| `playback.scope` | What counts as "being watched": `item` (that episode/movie), `series` (any episode of the show) or `any` (anything at all). | `item` | `series` |
+| `min_format_score_gain` | Require custom-format-only upgrades to gain at least this many points more than the profile's own minimum increment. | `0` | `100` |
+| `download_timeout` | Fail and blocklist downloads that haven't finished in this time. `0` = never. | `24h` | `12h` |
+| `remove_after_import` | Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed. | `false` | `true` |
+| `missing` | What to do with releases for items that have no file yet: `ignore` (leave them to the *arr's own RSS) or `passthrough` (push them straight to the *arr). | `ignore` | `passthrough` |
 
-Every rule can be set globally and overridden per Sonarr/Radarr instance.
+Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr instance under that instance's own `rules:`. Durations use Go syntax (`90m`, `6h`, `72h`; there is no `d` unit).
 
 > [!NOTE]
 > **AI-generated code.** Much of improvearr's code was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
