@@ -15,12 +15,15 @@ import (
 	"sync"
 
 	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 type qbittorrent struct {
 	baseClient
 	url, user, pass, category string
 	http                      *http.Client
+	// auth stops all requests once the username or password is rejected.
+	auth loginguard.Guard
 
 	mu       sync.Mutex
 	loggedIn bool
@@ -59,7 +62,14 @@ func (q *qbittorrent) login(ctx context.Context) error {
 		if resp.StatusCode == http.StatusForbidden {
 			hint = "qBittorrent has banned improvearr's IP after too many failed logins"
 		}
-		return fmt.Errorf("qbittorrent login failed (%s): %s %s", hint, resp.Status, strings.TrimSpace(string(body)))
+		err := fmt.Errorf("qbittorrent login failed (%s): %s %s", hint, resp.Status, strings.TrimSpace(string(body)))
+		// A rejected username or password stops further logins. An IP ban
+		// expires on its own, so keep trying; once it lifts, wrong credentials
+		// are caught here.
+		if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusUnauthorized {
+			return q.auth.Fail(err)
+		}
+		return err
 	}
 	q.loggedIn = true
 	return nil
@@ -69,6 +79,9 @@ func (q *qbittorrent) login(ctx context.Context) error {
 func (q *qbittorrent) do(ctx context.Context, method, path string, body func() (io.Reader, string), out any) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if err := q.auth.Check(); err != nil {
+		return err
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if !q.loggedIn {
 			if err := q.login(ctx); err != nil {
