@@ -203,6 +203,9 @@ export default function App() {
     act(() => api.force(c.id))
   }
 
+  // On the Upgraded tab the release has already replaced what was there, so the old file is "Previous".
+  const currentLabel = tab === 'done' ? 'Previous' : 'Current'
+
   const row = (c: Candidate, pick = false) => (
     <tr key={c.id} className="cand">
       <td className="media" data-label="Media">
@@ -218,7 +221,7 @@ export default function App() {
       </td>
       <td className="quality" data-label="Quality">{c.quality}</td>
       <td className="score" data-label="Score">{c.formatScore}</td>
-      <td className="current" data-label="Current">{c.current || '—'}</td>
+      <td className="current" data-label={currentLabel}>{c.current || '—'}</td>
       <td className="when" data-label="When">{when(c)}</td>
       <td className="st" data-label="Status">
         <span className={`status ${c.status}`}>{c.status}</span>
@@ -330,7 +333,7 @@ export default function App() {
                 <th>Release</th>
                 <th>Quality</th>
                 <th>Score</th>
-                <th>Current</th>
+                <th>{currentLabel}</th>
                 <th>When</th>
                 <th>Status</th>
                 <th />
