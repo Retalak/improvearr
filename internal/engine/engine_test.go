@@ -460,6 +460,96 @@ func TestRepacksBypassMaxUpgrades(t *testing.T) {
 	}
 }
 
+func TestRepacksSkipDelay(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "push", config.Rules{Delay: config.Duration(time.Hour), RepacksSkipDelay: true}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+
+	up := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if up.SkipDelay || !up.HoldUntil.Equal(h.now.Add(time.Hour)) {
+		t.Fatalf("a quality upgrade should wait out the delay, got %+v", up)
+	}
+	// The fake reports a 720p file, so a 720p PROPER is a repack of it.
+	rp := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	if rp.Status != store.StatusHeld || !rp.SkipDelay || !rp.HoldUntil.Equal(*h.now) {
+		t.Fatalf("expected the repack due now, got %s skip=%v until=%s", rp.Status, rp.SkipDelay, rp.HoldUntil)
+	}
+	h.e.Tick(ctx)
+	if got := h.get(t, rp.ID); got.Status != store.StatusPushed {
+		t.Fatalf("repack should be pushed at once, got %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.get(t, up.ID); got.Status != store.StatusHeld {
+		t.Fatalf("the upgrade still waiting out its delay should stay held, got %s (%s)", got.Status, got.Reason)
+	}
+
+	// Later releases still join the original delay timer.
+	*h.now = h.now.Add(10 * time.Minute)
+	good := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD")
+	if !good.HoldUntil.Equal(up.HoldUntil) {
+		t.Fatalf("expected to join the existing hold until %s, got %s", up.HoldUntil, good.HoldUntil)
+	}
+	h.e.Tick(ctx)
+	if len(h.sonarr.pushed) != 1 {
+		t.Fatalf("nothing else should be pushed before the delay, got %v", h.sonarr.pushed)
+	}
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if got := h.get(t, good.ID); got.Status != store.StatusPushed {
+		t.Fatalf("best upgrade should be pushed after the delay, got %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.get(t, up.ID); got.Status != store.StatusSuperseded {
+		t.Fatalf("expected superseded, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestRepacksSkipDelayOff(t *testing.T) {
+	h := setup(t, "push", config.Rules{Delay: config.Duration(time.Hour)}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+	rp := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	h.e.Tick(context.Background())
+	if rp.SkipDelay || len(h.sonarr.pushed) != 0 {
+		t.Fatalf("without repacks_skip_delay a repack waits for the delay (pushed %v)", h.sonarr.pushed)
+	}
+}
+
+func TestRepacksSkipDelayRespectsGates(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "push", config.Rules{
+		Delay:            config.Duration(time.Hour),
+		RepacksSkipDelay: true,
+		Schedule:         config.Schedule{Gate: "import", Timezone: "UTC", Windows: []config.Window{{Start: "02:00", End: "06:00"}}},
+		Playback:         config.Playback{Enabled: true, Scope: "item"},
+	}, tracearrServer(t, &watching))
+	h.sonarr.profile.UpgradeAllowed = true
+
+	rp := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER") // 12:00, outside the window
+	h.e.Tick(ctx)
+	if got := h.get(t, rp.ID); len(h.sonarr.pushed) != 0 || !strings.Contains(got.Reason, "schedule") {
+		t.Fatalf("expected to wait for the schedule, got %s (%s)", got.Status, got.Reason)
+	}
+	*h.now = time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	h.e.Tick(ctx)
+	if got := h.get(t, rp.ID); len(h.sonarr.pushed) != 0 || !strings.Contains(got.Reason, "alice") {
+		t.Fatalf("expected to wait for playback, got %s (%s)", got.Status, got.Reason)
+	}
+	watching = false
+	h.e.Tick(ctx)
+	if got := h.get(t, rp.ID); got.Status != store.StatusPushed {
+		t.Fatalf("expected pushed once the gates allow it, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestRepacksSkipDelayImportMode(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{Delay: config.Duration(time.Hour), RepacksSkipDelay: true}, nil)
+	rp := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	h.e.Tick(ctx)
+	if got := h.get(t, rp.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("expected the repack downloading at once, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
 func TestImportRepackNotCounted(t *testing.T) {
 	ctx := context.Background()
 	h := setup(t, "import", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: true}, nil)

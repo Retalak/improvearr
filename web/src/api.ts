@@ -52,6 +52,7 @@ export interface Candidate {
   progress: number
   stageAt: string
   manual: boolean
+  skipDelay: boolean
 }
 
 export type LogCategory = 'QUEUED' | 'ACTIVE' | 'UPGRADED' | 'RSS' | 'ERROR' | 'INFO'
