@@ -220,7 +220,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 			ev.reason = prefixItem(c.Kind, parsed.Items, item, v.Reason)
 			return ev, nil
 		}
-		if reason, err := e.limitReached(ctx, inst, item.ID); err != nil {
+		if reason, err := e.limitReached(ctx, inst, item.ID, v); err != nil {
 			return nil, err
 		} else if reason != "" {
 			ev.reason = prefixItem(c.Kind, parsed.Items, item, reason)
@@ -244,9 +244,10 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 	return ev, nil
 }
 
-func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int) (string, error) {
+// limitReached reports why max_upgrades blocks the upgrade v of itemID, or "" if it doesn't.
+func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int, v Verdict) (string, error) {
 	max := inst.Config.Rules.MaxUpgrades
-	if max <= 0 {
+	if max <= 0 || (v.Repack && inst.Config.Rules.RepacksBypassMaxUpgrades) {
 		return "", nil
 	}
 	n, err := e.store.UpgradeCount(ctx, inst.Config.Name, itemID)

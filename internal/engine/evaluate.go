@@ -19,6 +19,8 @@ type EvalOptions struct {
 type Verdict struct {
 	Upgrade bool
 	Reason  string
+	// Repack is true when the upgrade is a proper/repack of the existing file's quality.
+	Repack bool
 }
 
 // EvaluateUpgrade mirrors the Sonarr/Radarr upgrade rules (quality ranking,
@@ -67,7 +69,7 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 	default: // same rank
 		if rel.Quality.Revision.Version > current.Quality.Revision.Version ||
 			rel.Quality.Revision.Real > current.Quality.Revision.Real {
-			return Verdict{Upgrade: true, Reason: "proper/repack of the same quality"}
+			return Verdict{Upgrade: true, Repack: true, Reason: "proper/repack of the same quality"}
 		}
 		if rel.Quality.Revision.Version < current.Quality.Revision.Version {
 			return no("older revision than the existing file")

@@ -188,11 +188,12 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 				}
 				files[fid] = f
 			}
-			if v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst)); !v.Upgrade {
+			v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst))
+			if !v.Upgrade {
 				plan.Skipped, ok = append(plan.Skipped, name+": "+v.Reason), false
 				break
 			}
-			if reason, err := e.limitReached(ctx, inst, id); err != nil {
+			if reason, err := e.limitReached(ctx, inst, id, v); err != nil {
 				return err
 			} else if reason != "" {
 				plan.Skipped, ok = append(plan.Skipped, name+": "+reason), false

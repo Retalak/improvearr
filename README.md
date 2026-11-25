@@ -12,7 +12,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 | Rule | What it does |
 |---|---|
-| **Upgrade limit** | Upgrade one episode/movie at most *N* times (`max_upgrades`). |
+| **Upgrade limit** | Upgrade one episode/movie at most *N* times (`max_upgrades`). Optionally let propers/repacks through anyway (`repacks_bypass_max_upgrades`). |
 | **Delay** | Hold a qualifying upgrade for a set time (`delay`) so better releases can replace it. The best release is downloaded when the hold ends. |
 | **Schedule** | Import (and/or start downloads) only inside allowed time windows. Timezone aware; windows can wrap past midnight. |
 | **Playback gate** | Ask **Tracearr** whether anyone is watching the episode/movie (or the series, or anything) and **don't replace the file until they stop**. |

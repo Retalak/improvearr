@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -48,8 +49,16 @@ func qualityFor(title string) (int, string) {
 	return 5, "WEBDL-720p"
 }
 
-func qualityJSON(id int, name string) map[string]any {
-	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": 1}}
+// revisionFor gives titles containing "PROPER" revision 2 (a proper of the same quality).
+func revisionFor(title string) int {
+	if strings.Contains(title, "PROPER") {
+		return 2
+	}
+	return 1
+}
+
+func qualityJSON(id int, name string, rev int) map[string]any {
+	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": rev}}
 }
 
 func scoreFor(title string) int {
@@ -78,7 +87,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		qid, qname := qualityFor(title)
 		_ = enc.Encode(map[string]any{
 			"title":             title,
-			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname)},
+			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname, revisionFor(title))},
 			"series":            map[string]any{"id": 1, "title": "Show", "tvdbId": 42, "qualityProfileId": 1},
 			"episodes":          []any{map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}},
 			"customFormatScore": scoreFor(title),
@@ -86,7 +95,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/v3/episodefile/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/v3/episodefile/"))
 		qid, _ := qualityFor(f.fileQual)
-		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual), "customFormatScore": 0})
+		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual, 1), "customFormatScore": 0})
 	case r.URL.Path == "/api/v3/episode":
 		_ = enc.Encode([]any{map[string]any{"id": 10, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}})
 	case r.URL.Path == "/api/v3/qualityprofile/1":
@@ -107,7 +116,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = enc.Encode([]any{map[string]any{
 			"path": folder + "/ep.mkv", "name": "ep.mkv", "series": map[string]any{"id": 1},
-			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname),
+			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname, revisionFor(name)),
 			"languages": []any{map[string]any{"id": 1, "name": "English"}}, "customFormatScore": scoreFor(name),
 			"rejections": rej,
 		}})
@@ -409,6 +418,36 @@ func TestPushMaxUpgradesAndSchedule(t *testing.T) {
 	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
 		!strings.Contains(c.Reason, "limit") {
 		t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+	}
+}
+
+func TestRepacksBypassMaxUpgrades(t *testing.T) {
+	for _, bypass := range []bool{false, true} {
+		t.Run(fmt.Sprint("bypass=", bypass), func(t *testing.T) {
+			ctx := context.Background()
+			h := setup(t, "push", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: bypass}, nil)
+			h.sonarr.profile.UpgradeAllowed = true
+
+			h.submit(t, "Show.S01E02.1080p.WEB-DL")
+			h.e.Tick(ctx)
+			if len(h.sonarr.pushed) != 1 {
+				t.Fatalf("expected the first upgrade to be pushed, got %v", h.sonarr.pushed)
+			}
+			// The fake still reports the 720p file, so a 720p PROPER is a repack of it.
+			repack := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+			if bypass {
+				if repack.Status != store.StatusHeld {
+					t.Fatalf("repack should bypass the limit, got %s (%s)", repack.Status, repack.Reason)
+				}
+				// Other upgrades are still limited.
+				if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
+					!strings.Contains(c.Reason, "limit") {
+					t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
+				}
+			} else if repack.Status != store.StatusRejected || !strings.Contains(repack.Reason, "limit") {
+				t.Fatalf("expected upgrade limit rejection, got %s (%s)", repack.Status, repack.Reason)
+			}
+		})
 	}
 }
 
