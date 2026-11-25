@@ -1,12 +1,18 @@
 declare global {
   interface Window {
-    __IMPROVEARR__?: { apiKey: string }
+    __IMPROVEARR__?: { apiKey: string; urlBase?: string }
   }
 }
 
 // The Go server injects the API key into index.html. In `npm run dev`, set
 // VITE_API_KEY in web/.env.local instead.
 export const apiKey = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
+
+// server.url_base, e.g. "/improvearr" behind a reverse proxy; "" at the root.
+export const urlBase = window.__IMPROVEARR__?.urlBase ?? ''
+
+// apiURL turns an absolute API path such as "/api/v1/status" into one under urlBase.
+export const apiURL = (path: string) => urlBase + path
 
 export type Status =
   | 'held'
@@ -74,7 +80,7 @@ export interface Service {
 }
 
 async function req<T>(method: string, path: string): Promise<T> {
-  const res = await fetch(path, { method, headers: { 'X-Api-Key': apiKey } })
+  const res = await fetch(apiURL(path), { method, headers: { 'X-Api-Key': apiKey } })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new Error(body.error ?? res.statusText)

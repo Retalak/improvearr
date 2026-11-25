@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -138,5 +139,78 @@ func TestSetConfigChangesAPIKey(t *testing.T) {
 	s.SetConfig(next)
 	if code("key") != 401 || code("new") != 200 {
 		t.Fatal("reloaded key not used")
+	}
+}
+
+func newBaseServer(t *testing.T, base string) http.Handler {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Server.APIKey = "key"
+	cfg.Server.URLBase = base
+	insts := []*engine.Instance{
+		{Config: config.ArrInstance{Name: "radarr"}, Client: arr.New("radarr", arr.Radarr, "http://radarr:7878", "x")},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ui := fstest.MapFS{
+		"index.html": {Data: []byte(`<html><head><script src="./assets/a.js"></script></head></html>`)},
+		"logo.svg":   {Data: []byte("<svg/>")},
+	}
+	return New(cfg, engine.New(nil, insts, nil, nil, log), nil, nil, ui, log, "1.2.3").Handler()
+}
+
+func TestURLBase(t *testing.T) {
+	h := newBaseServer(t, "/improvearr")
+	do := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Api-Key", "key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := do("/improvearr?x=1"); rec.Code != 301 || rec.Header().Get("Location") != "/improvearr/?x=1" {
+		t.Errorf("base without slash = %d %q, want redirect to /improvearr/?x=1", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, path := range []string{"/", "/api/v1/config", "/compat/radarr/api/v3/system/status", "/improvearrx/", "/logo.svg"} {
+		if rec := do(path); rec.Code != 404 {
+			t.Errorf("GET %s outside the base = %d, want 404", path, rec.Code)
+		}
+	}
+	if rec, body := get(t, h, "/improvearr/compat/radarr/api/v3/system/status"); rec.Code != 200 || body["appName"] != "Radarr" {
+		t.Errorf("compat under base = %d %v", rec.Code, body)
+	}
+	if rec, _ := get(t, h, "/improvearr/api/v1/config"); rec.Code != 200 {
+		t.Errorf("api under base = %d", rec.Code)
+	}
+	if rec, _ := get(t, h, "/improvearr/api/v1/nope"); rec.Code != 404 {
+		t.Errorf("unknown api path under base = %d, want JSON 404", rec.Code)
+	}
+	// The API key is still required under the base.
+	req := httptest.NewRequest("GET", "/improvearr/api/v1/config", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("api under base without key = %d, want 401", rec.Code)
+	}
+	if rec := do("/improvearr/logo.svg"); rec.Code != 200 || rec.Body.String() != "<svg/>" {
+		t.Errorf("static file under base = %d %q", rec.Code, rec.Body.String())
+	}
+	for _, path := range []string{"/improvearr/", "/improvearr/some/deep/path"} {
+		rec := do(path)
+		page := rec.Body.String()
+		if rec.Code != 200 || !strings.HasPrefix(page, `<html><head><base href="/improvearr/"><script src="./assets/a.js">`) ||
+			!strings.Contains(page, `urlBase:"/improvearr"`) {
+			t.Errorf("GET %s = %d %q", path, rec.Code, page)
+		}
+	}
+}
+
+func TestNoURLBaseServesAtRoot(t *testing.T) {
+	h := newBaseServer(t, "")
+	req := httptest.NewRequest("GET", "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if page := rec.Body.String(); rec.Code != 200 || !strings.Contains(page, `<base href="/">`) || !strings.Contains(page, `urlBase:""`) {
+		t.Errorf("GET / = %d %q", rec.Code, page)
 	}
 }
