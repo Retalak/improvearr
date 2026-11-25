@@ -136,7 +136,7 @@ tbody.group tr:not(.group-head) > td:nth-child(6) { color: var(--muted); }
 tbody.group tr:not(.group-head) > td:first-child strong { font-weight: 500; }
 
 /* Mobile: each release becomes a compact stacked card instead of a wide table row.
-   Line 1: media · when. Line 2: release. Line 3: score · quality · current · status. Line 4: details · actions. */
+   Line 1: media · when. Line 2: release. Line 3: score · quality · current. Line 4: status. Line 5: details · actions. */
 .m-only { display: none; }
 @media (max-width: 700px) {
   main { padding: 12px; }
@@ -157,7 +157,7 @@ tbody.group tr:not(.group-head) > td:first-child strong { font-weight: 500; }
   tr.cand > td.title { display: contents; word-break: normal; }
   tr.cand .rel { order: 3; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
   tr.cand > td.score, tr.cand > td.quality, tr.cand > td.current { order: 4; }
-  tr.cand > td.st { order: 4; flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; }
+  tr.cand > td.st { order: 4; flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; }
   tr.cand > td.st::before { display: none; }
   tr.cand > td.st .tag { margin-left: 4px; }
   tr.cand .title .sub { order: 6; flex: 1 1 0; min-width: 0; margin: 0; white-space: normal; align-self: center; }
