@@ -14,17 +14,17 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 |---|---|---|---|
 | **Quality profiles** | `quality_profiles` | Only upgrade items that use one of these quality profiles, matched by name (case-insensitive) or ID. Items without a file are unaffected (see `missing`). | List of names/IDs. Default: unset (every profile) → `["HD-1080p", "Ultra-HD", 4]`. `[]` in an instance re-enables every profile. |
 | **Upgrade limit** | `max_upgrades` | Upgrade one episode/movie at most *N* times through improvearr. | Integer, `0` = unlimited. Default `0` → `3` |
-| | `repacks_bypass_max_upgrades` | Let propers/repacks of the existing file's quality through even once the limit is reached, and don't count them toward it. | `true` / `false`. Default `false` |
+| **Repack limit bypass** | `repacks_bypass_max_upgrades` | Let propers/repacks of the existing file's quality through even once the limit is reached, and don't count them toward it. | `true` / `false`. Default `false` |
 | **Delay** | `delay` | Hold a qualifying upgrade this long, from the first qualifying release for the item, so better releases can replace it. The best release is downloaded when the hold ends. | Duration, `0` = no hold. Default `0` → `6h`, `24h` |
-| | `repacks_skip_delay` | Grab propers/repacks of the existing file's quality right away. The schedule and playback gate still apply. | `true` / `false`. Default `false` |
-| | `delay_bypass_quality` | Releases at or above this quality (or quality group) in the item's profile skip the wait. Ignored for profiles that don't contain it. | Quality or group name. Default unset (off) → `Bluray-1080p`, `WEB 1080p`. `""` turns it off in an instance. |
-| | `delay_bypass_format_score` | Releases with at least this custom format score skip the wait. With `delay_bypass_quality` also set, a release must meet both. | Integer. Default unset (off) → `1000`. `null` turns it off in an instance. |
-| | `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. | Duration, `0` = keep forever. Default `0` → `72h` |
-| **Schedule** | `schedule.gate` | What the time windows restrict. | `import` (default), `download`, `both` |
-| | `schedule.timezone` | Timezone the windows are in. | IANA name. Default: the system's local time → `Europe/London` |
-| | `schedule.windows` | Allowed time windows. A window whose `end` is before its `start` wraps past midnight. No windows = any time. | List of `{days, start, end}`: `start`/`end` as `HH:MM`; `days` optional (`mon`…`sun`, default every day) → `{days: [sat, sun], start: "22:00", end: "06:00"}` |
+| **Repack delay bypass** | `repacks_skip_delay` | Grab propers/repacks of the existing file's quality right away. The schedule and playback gate still apply. | `true` / `false`. Default `false` |
+| **Quality delay bypass** | `delay_bypass_quality` | Releases at or above this quality (or quality group) in the item's profile skip the wait. Ignored for profiles that don't contain it. | Quality or group name. Default unset (off) → `Bluray-1080p`, `WEB 1080p`. `""` turns it off in an instance. |
+| **Score delay bypass** | `delay_bypass_format_score` | Releases with at least this custom format score skip the wait. With `delay_bypass_quality` also set, a release must meet both. | Integer. Default unset (off) → `1000`. `null` turns it off in an instance. |
+| **Max hold** | `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. | Duration, `0` = keep forever. Default `0` → `72h` |
+| **Schedule gate** | `schedule.gate` | What the time windows restrict. | `import` (default), `download`, `both` |
+| **Schedule timezone** | `schedule.timezone` | Timezone the windows are in. | IANA name. Default: the system's local time → `Europe/London` |
+| **Schedule windows** | `schedule.windows` | Allowed time windows. A window whose `end` is before its `start` wraps past midnight. No windows = any time. | List of `{days, start, end}`: `start`/`end` as `HH:MM`; `days` optional (`mon`…`sun`, default every day) → `{days: [sat, sun], start: "22:00", end: "06:00"}` |
 | **Playback gate** | `playback.enabled` | Ask **Tracearr** whether anyone is watching and **don't replace the file (or push) until they stop**. If Tracearr can't be reached, nothing is imported. | `true` / `false`. Default `false` |
-| | `playback.scope` | What counts as "being watched". | `item` (default: that episode/movie), `series` (any episode of the show), `any` (anything at all) |
+| **Playback scope** | `playback.scope` | What counts as "being watched". | `item` (default: that episode/movie), `series` (any episode of the show), `any` (anything at all) |
 | **Min score gain** | `min_format_score_gain` | Require custom-format-only upgrades to gain at least this many points more than the profile's own minimum increment. | Integer. Default `0` → `100` |
 | **Download timeout** | `download_timeout` | Fail and blocklist downloads that haven't finished in this time. | Duration, `0` = never. Default `24h` |
 | **Remove after import** | `remove_after_import` | Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed. | `true` / `false`. Default `false` |
