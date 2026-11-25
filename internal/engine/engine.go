@@ -56,7 +56,7 @@ type Engine struct {
 	lastLibraryCheck time.Time // when upgrades were last checked against the libraries
 
 	healthMu sync.Mutex
-	health   map[string]bool // service name -> down at the last connection check
+	health   map[string]error // service name -> error at the last connection check (nil: up)
 }
 
 // SetActivity sets the activity log that queue, download, import and error
