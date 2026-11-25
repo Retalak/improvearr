@@ -262,6 +262,33 @@ func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int, v
 	return fmt.Sprintf("upgrade limit reached (%d/%d)", n, max), nil
 }
 
+// delayBypass reports why a qualifying release skips the delay, or "" if it
+// doesn't. With both delay_bypass_quality and delay_bypass_format_score set,
+// the release must meet both.
+func delayBypass(rules config.Rules, ev *evaluation) string {
+	if rules.Delay <= 0 || (rules.DelayBypassQuality == "" && rules.DelayBypassFormatScore == nil) {
+		return ""
+	}
+	var met []string
+	if q := rules.DelayBypassQuality; q != "" {
+		if ev.profile == nil {
+			return ""
+		}
+		min := ev.profile.RankOfName(q)
+		if !min.Known || ev.profile.RankOf(ev.parsed.Quality.Quality.ID).Index < min.Index {
+			return ""
+		}
+		met = append(met, "quality "+ev.parsed.Quality.Quality.Name+" ≥ "+q)
+	}
+	if s := rules.DelayBypassFormatScore; s != nil {
+		if ev.parsed.CustomFormatScore < *s {
+			return ""
+		}
+		met = append(met, fmt.Sprintf("score %d ≥ %d", ev.parsed.CustomFormatScore, *s))
+	}
+	return "delay skipped: " + strings.Join(met, ", ")
+}
+
 // Submit evaluates a release against one instance and records the outcome.
 func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store.Candidate, error) {
 	inst, ok := e.Instance(instName)
@@ -315,6 +342,14 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 		c.Status, c.Reason = store.StatusRejected, "blocklisted: "+blockReason
 	case ev.ok:
 		c.Status = store.StatusHeld
+		if bypass := delayBypass(rules, ev); bypass != "" {
+			// The whole group is due now; the best release in it still wins.
+			c.Reason += "; " + bypass
+			if err := e.store.SetGroupHoldUntil(ctx, c.GroupKey, now); err != nil {
+				return nil, err
+			}
+			break
+		}
 		c.HoldUntil = now.Add(rules.Delay.D())
 		// Join an existing hold for the same item(s) so the delay runs from the first release.
 		if t, ok, err := e.store.GroupHoldUntil(ctx, c.GroupKey); err != nil {
