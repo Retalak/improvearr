@@ -50,6 +50,46 @@ func TestMigrateAddsManualColumn(t *testing.T) {
 	}
 }
 
+func TestUpgradeCountExcludesRepacks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An upgrades table created before the repack column existed, with one old upgrade.
+	if _, err := db.Exec(`CREATE TABLE upgrades (id INTEGER PRIMARY KEY AUTOINCREMENT, instance TEXT NOT NULL,
+		item_id INTEGER NOT NULL, candidate_id INTEGER NOT NULL, at INTEGER NOT NULL);
+		INSERT INTO upgrades (instance, item_id, candidate_id, at) VALUES ('s', 1, 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	c := &Candidate{Instance: "s", GroupKey: "g", Source: "t", Title: "x", Protocol: "torrent",
+		Status: StatusImported, FirstSeen: time.Now(), HoldUntil: time.Now(), ItemIDs: []int{1, 2}}
+	if err := s.Insert(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	// A season pack that is a repack for item 1 but a real upgrade for item 2.
+	if err := s.RecordUpgrade(ctx, "s", []int{1, 2}, []int{1}, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		item    int
+		exclude bool
+		want    int
+	}{{1, false, 2}, {1, true, 1}, {2, false, 1}, {2, true, 1}} {
+		if n, err := s.UpgradeCount(ctx, "s", tc.item, tc.exclude); err != nil || n != tc.want {
+			t.Errorf("UpgradeCount(item %d, exclude %v) = %d, %v; want %d", tc.item, tc.exclude, n, err, tc.want)
+		}
+	}
+}
+
 func TestTimeStatePersists(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
@@ -112,7 +152,7 @@ func TestPurgeDecided(t *testing.T) {
 	oldHeld := add("old-held", StatusHeld, old)
 	oldDownloading := add("old-downloading", StatusDownloading, old)
 	oldUpgrade := add("old-imported", StatusImported, old)
-	if err := s.RecordUpgrade(ctx, "s", []int{1}, oldUpgrade); err != nil {
+	if err := s.RecordUpgrade(ctx, "s", []int{1}, nil, oldUpgrade); err != nil {
 		t.Fatal(err)
 	}
 	oldPushed := add("old-pushed", StatusPushed, old) // no upgrades row: still kept
@@ -134,7 +174,7 @@ func TestPurgeDecided(t *testing.T) {
 			t.Errorf("candidate %d should be kept: %v", id, err)
 		}
 	}
-	if got, _ := s.UpgradeCount(ctx, "s", 1); got != 1 {
+	if got, _ := s.UpgradeCount(ctx, "s", 1, false); got != 1 {
 		t.Errorf("upgrade count = %d, want 1", got)
 	}
 }
@@ -159,7 +199,7 @@ func TestDeleteUpgraded(t *testing.T) {
 	pushed := add("s", "pushed", StatusPushed)
 	rejected := add("s", "rejected", StatusRejected)
 	add("other", "elsewhere", StatusImported)
-	if err := s.RecordUpgrade(ctx, "s", []int{1, 2}, imported); err != nil {
+	if err := s.RecordUpgrade(ctx, "s", []int{1, 2}, nil, imported); err != nil {
 		t.Fatal(err)
 	}
 
@@ -177,7 +217,7 @@ func TestDeleteUpgraded(t *testing.T) {
 	if _, err := s.Get(ctx, imported); err != sql.ErrNoRows {
 		t.Fatalf("imported candidate not deleted: %v", err)
 	}
-	if n, _ := s.UpgradeCount(ctx, "s", 1); n != 0 {
+	if n, _ := s.UpgradeCount(ctx, "s", 1, false); n != 0 {
 		t.Fatalf("upgrade rows left behind: %d", n)
 	}
 	// Only imported/pushed candidates can be deleted this way.

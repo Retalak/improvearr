@@ -20,8 +20,9 @@ const noFilesGrace = 30 * time.Minute
 // importPlan is what improvearr asked the *arr to import, kept to verify the result.
 type importPlan struct {
 	Files    []arr.ImportFile `json:"files"`
-	Previous map[int]int      `json:"previous"` // item ID -> file ID before the import (0 = none)
-	Upgrades []int            `json:"upgrades"` // item IDs that had a file (count toward max_upgrades)
+	Previous map[int]int      `json:"previous"`          // item ID -> file ID before the import (0 = none)
+	Upgrades []int            `json:"upgrades"`          // item IDs that had a file (count toward max_upgrades)
+	Repacks  []int            `json:"repacks,omitempty"` // those of Upgrades the import is a proper/repack for
 	Skipped  []string         `json:"skipped,omitempty"`
 }
 
@@ -175,7 +176,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 			continue
 		}
 		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore}
-		ok := true
+		ok, repacks := true, map[int]bool{}
 		for _, id := range itemIDs {
 			fid := current[id]
 			if fid == 0 {
@@ -188,15 +189,19 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 				}
 				files[fid] = f
 			}
-			if v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst)); !v.Upgrade {
+			v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst))
+			if !v.Upgrade {
 				plan.Skipped, ok = append(plan.Skipped, name+": "+v.Reason), false
 				break
 			}
-			if reason, err := e.limitReached(ctx, inst, id); err != nil {
+			if reason, err := e.limitReached(ctx, inst, id, v); err != nil {
 				return err
 			} else if reason != "" {
 				plan.Skipped, ok = append(plan.Skipped, name+": "+reason), false
 				break
+			}
+			if v.Repack {
+				repacks[id] = true
 			}
 		}
 		if !ok {
@@ -207,6 +212,9 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 			plan.Previous[id] = current[id]
 			if current[id] != 0 {
 				plan.Upgrades = append(plan.Upgrades, id)
+				if repacks[id] {
+					plan.Repacks = append(plan.Repacks, id)
+				}
 			}
 		}
 	}
@@ -299,7 +307,7 @@ func (e *Engine) checkImport(ctx context.Context, inst *Instance, c *store.Candi
 			counted = append(counted, id)
 		}
 	}
-	if err := e.store.RecordUpgrade(ctx, inst.Config.Name, counted, c.ID); err != nil {
+	if err := e.store.RecordUpgrade(ctx, inst.Config.Name, counted, plan.Repacks, c.ID); err != nil {
 		return err
 	}
 	c.Status = store.StatusImported
