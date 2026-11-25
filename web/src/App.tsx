@@ -29,6 +29,12 @@ const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
 ]
 
 const fmtSize = (b: number) => (b > 0 ? `${(b / 1024 ** 3).toFixed(2)} GB` : '—')
+
+// Custom format scores: a + before positive values, so they read as a score at a glance.
+const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`)
+
+// The server labels the existing file "Quality (score)", e.g. "WEBDL-1080p (35), HDTV-720p (0)".
+const signScores = (s: string) => s.replace(/\((\d+)\)/g, (m, n) => (+n > 0 ? `(+${n})` : m))
 const fmtTime = (s?: string) => (s && !s.startsWith('0001') ? new Date(s).toLocaleString() : '—')
 
 function relative(s: string) {
@@ -219,9 +225,10 @@ export default function App() {
           <span className="m-only"> · {c.instance}</span>
         </div>
       </td>
-      <td className="quality" data-label="Quality">{c.quality}</td>
-      <td className="score" data-label="Score">{c.formatScore}</td>
-      <td className="current" data-label={currentLabel}>{c.current || '—'}</td>
+      <td className="quality" data-label="Quality">
+        {c.quality} ({signed(c.formatScore)})
+      </td>
+      <td className="current" data-label={currentLabel}>{signScores(c.current) || '—'}</td>
       <td className="when" data-label="When">{when(c)}</td>
       <td className="st" data-label="Status">
         <span className={`status ${c.status}`}>{c.status}</span>
@@ -342,7 +349,6 @@ export default function App() {
                 <th>Media</th>
                 <th>Release</th>
                 <th>Quality</th>
-                <th>Score</th>
                 <th>{currentLabel}</th>
                 <th>When</th>
                 <th>Status</th>
