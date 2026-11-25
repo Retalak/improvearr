@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 type Kind string
@@ -29,6 +31,8 @@ type Client struct {
 	base string
 	key  string
 	http *http.Client
+	// auth stops all requests once the API key is rejected.
+	auth loginguard.Guard
 
 	mu       sync.Mutex
 	profiles map[int]cachedProfile
@@ -48,6 +52,9 @@ func New(name string, kind Kind, baseURL, apiKey string) *Client {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, q url.Values, body, out any) error {
+	if err := c.auth.Check(); err != nil {
+		return err
+	}
 	u := c.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
@@ -79,7 +86,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		return err
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("%s %s %s: %s: login failed, check the api_key", c.Kind, method, path, resp.Status)
+		return c.auth.Fail(fmt.Errorf("%s %s %s: %s: login failed, check the api_key", c.Kind, method, path, resp.Status))
 	}
 	if resp.StatusCode >= 300 {
 		return &HTTPError{StatusCode: resp.StatusCode,

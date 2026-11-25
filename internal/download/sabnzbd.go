@@ -11,12 +11,15 @@ import (
 	"strings"
 
 	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 type sabnzbd struct {
 	baseClient
 	url, key, category string
 	http               *http.Client
+	// auth stops all requests once the API key is rejected.
+	auth loginguard.Guard
 }
 
 func newSABnzbd(b baseClient, c config.DownloadClient) *sabnzbd {
@@ -27,6 +30,9 @@ func newSABnzbd(b baseClient, c config.DownloadClient) *sabnzbd {
 func (s *sabnzbd) Protocol() string { return "usenet" }
 
 func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
+	if err := s.auth.Check(); err != nil {
+		return err
+	}
 	q.Set("apikey", s.key)
 	q.Set("output", "json")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url+"/api?"+q.Encode(), nil)
@@ -39,7 +45,7 @@ func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("sabnzbd %s: %s: login failed, check the api_key", q.Get("mode"), resp.Status)
+		return s.auth.Fail(fmt.Errorf("sabnzbd %s: %s: login failed, check the api_key", q.Get("mode"), resp.Status))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("sabnzbd %s: %s", q.Get("mode"), resp.Status)
@@ -54,7 +60,7 @@ func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
 	}
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		if strings.Contains(strings.ToLower(e.Error), "api key") {
-			return fmt.Errorf("sabnzbd %s: login failed, check the api_key: %s", q.Get("mode"), e.Error)
+			return s.auth.Fail(fmt.Errorf("sabnzbd %s: login failed, check the api_key: %s", q.Get("mode"), e.Error))
 		}
 		return fmt.Errorf("sabnzbd %s: %s", q.Get("mode"), e.Error)
 	}

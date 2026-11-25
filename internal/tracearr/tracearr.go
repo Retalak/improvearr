@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 type Stream struct {
@@ -35,6 +37,8 @@ type Client struct {
 	base, key, serverID string
 	ttl                 time.Duration
 	http                *http.Client
+	// auth stops all requests once the API key is rejected.
+	auth loginguard.Guard
 
 	mu     sync.Mutex
 	cached []Stream
@@ -55,6 +59,9 @@ func (c *Client) Streams(ctx context.Context) ([]Stream, error) {
 	if c.cached != nil && time.Since(c.at) < c.ttl {
 		return c.cached, nil
 	}
+	if err := c.auth.Check(); err != nil {
+		return nil, err
+	}
 	u := c.base + "/api/v2/public/streams"
 	if c.serverID != "" {
 		u += "?server_id=" + url.QueryEscape(c.serverID)
@@ -70,7 +77,7 @@ func (c *Client) Streams(ctx context.Context) ([]Stream, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("tracearr streams: %s: login failed, check the api_key (trr_pub_…)", resp.Status)
+		return nil, c.auth.Fail(fmt.Errorf("tracearr streams: %s: login failed, check the api_key (trr_pub_…)", resp.Status))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("tracearr streams: %s", resp.Status)

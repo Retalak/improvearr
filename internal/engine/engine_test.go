@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -601,7 +602,9 @@ func TestActivityLog(t *testing.T) {
 	}
 }
 
-// Connection and login failures are logged on every check, even with nothing in flight.
+// Connection failures are logged on every check, even with nothing in flight.
+// A rejected login is logged once, and the client stops trying until it is
+// rebuilt (a config change or a restart).
 func TestCheckConnectionsLogsFailures(t *testing.T) {
 	ctx := context.Background()
 	h := setup(t, "import", config.Rules{}, nil)
@@ -613,7 +616,9 @@ func TestCheckConnectionsLogsFailures(t *testing.T) {
 	h.e.SetActivity(act)
 
 	// A Radarr that rejects the API key, and a Tracearr nobody is listening on.
+	var radarrHits atomic.Int32
 	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		radarrHits.Add(1)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	}))
 	defer radarr.Close()
@@ -635,7 +640,7 @@ func TestCheckConnectionsLogsFailures(t *testing.T) {
 	want := []string{ // services are checked in name order
 		"ERROR cannot connect to Tracearr: ",
 		"ERROR login to qbit (download client) failed: qbittorrent login failed",
-		"ERROR login to radarr (radarr) failed: radarr GET /api/v3/system/status: 401 Unauthorized: login failed, check the api_key",
+		"ERROR login to radarr (radarr) failed: radarr GET /api/v3/system/status: 401 Unauthorized: login failed, check the api_key; not trying again until",
 		"INFO connected to sonarr (sonarr)",
 	}
 	if len(got) != len(want) {
@@ -647,13 +652,29 @@ func TestCheckConnectionsLogsFailures(t *testing.T) {
 		}
 	}
 
-	// Still down: logged again. qbit back: logged as recovered.
+	// Tracearr still down: logged again. qbit back: logged as recovered.
+	// Radarr's key was rejected: not contacted or logged again.
 	h.client.pingErr = nil
 	h.e.CheckConnections(ctx)
 	got = lines()[len(want):]
-	if len(got) != 3 || !strings.HasPrefix(got[0], "ERROR cannot connect to Tracearr") ||
-		got[1] != "INFO connected to qbit (download client) again" || !strings.HasPrefix(got[2], "ERROR login to radarr") {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "ERROR cannot connect to Tracearr") ||
+		got[1] != "INFO connected to qbit (download client) again" {
 		t.Fatalf("second check:\n%s", strings.Join(got, "\n"))
+	}
+	if n := radarrHits.Load(); n != 1 {
+		t.Fatalf("radarr contacted %d times, want 1", n)
+	}
+
+	// A config reload with a different key builds a new client, which tries
+	// again; still rejected, so it is logged again.
+	h.e.c().instances["radarr"] = &Instance{Config: config.ArrInstance{Name: "radarr"}, Client: arr.New("radarr", arr.Radarr, radarr.URL, "still-bad")}
+	h.e.CheckConnections(ctx)
+	got = lines()[len(want)+2:]
+	if len(got) != 2 || !strings.HasPrefix(got[1], "ERROR login to radarr") {
+		t.Fatalf("third check:\n%s", strings.Join(got, "\n"))
+	}
+	if n := radarrHits.Load(); n != 2 {
+		t.Fatalf("radarr contacted %d times, want 2", n)
 	}
 }
 
