@@ -263,7 +263,7 @@ export default function App() {
       <aside className={menuOpen ? 'open' : ''}>
         <div className="brand">
           <h1>
-            <img src="/logo.svg" alt="" />
+            <img src="logo.svg" alt="" />
             <span>
               improve<span className="arr">arr</span>
             </span>

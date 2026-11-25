@@ -7,6 +7,7 @@ server:
   api_key: "change-me-to-a-long-random-string"  # used by autobrr/webhooks and the UI
   # username: admin                             # optional basic auth for the UI (recommended)
   # password: secret
+  # url_base: /improvearr                       # serve under a sub path behind a reverse proxy (restart to change)
 
 # Dry run: evaluate and hold releases as usual, but never download, push or
 # import anything. Held releases stay held while it is on, and the UI shows what

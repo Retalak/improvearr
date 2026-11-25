@@ -72,7 +72,32 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /compat/", s.apiNotFound)
 
 	mux.HandleFunc("GET /", s.serveUI)
-	return s.auth(mux)
+	return withBase(s.cfg.Load().Server.URLBase, s.auth(mux))
+}
+
+// withBase serves next under the sub path base (server.url_base), so routes
+// and auth see paths without it. base is fixed for the life of the process:
+// changing it requires a restart.
+func withBase(base string, next http.Handler) http.Handler {
+	if base == "" {
+		return next
+	}
+	strip := http.StripPrefix(base, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == base {
+			target := base + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, base+"/") {
+			http.NotFound(w, r)
+			return
+		}
+		strip.ServeHTTP(w, r)
+	})
 }
 
 // auth: /api and /compat accept the API key (header or ?apikey=) or basic auth;
@@ -439,8 +464,20 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "web UI not built: run `make ui`", http.StatusNotFound)
 		return
 	}
-	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(s.cfg.Load().Server.APIKey) + `"}</script>`
-	page := strings.Replace(string(idx), "</head>", inject+"</head>", 1)
+	srv := s.cfg.Load().Server
+	// <base> makes the UI's relative asset URLs work under server.url_base,
+	// whatever path the SPA fallback was served at. It goes first in <head>
+	// so it applies to every URL after it.
+	baseTag := `<base href="` + html.EscapeString(srv.URLBase) + `/">`
+	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(srv.APIKey) +
+		`",urlBase:"` + html.EscapeString(srv.URLBase) + `"}</script>`
+	page := string(idx)
+	if i := strings.Index(page, "<head>"); i >= 0 {
+		page = page[:i+len("<head>")] + baseTag + page[i+len("<head>"):]
+	} else {
+		inject = baseTag + inject
+	}
+	page = strings.Replace(page, "</head>", inject+"</head>", 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(page))

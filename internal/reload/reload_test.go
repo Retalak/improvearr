@@ -203,13 +203,13 @@ func TestReloadInvalidConfigKeepsCurrent(t *testing.T) {
 
 func TestReloadRestartRequiredSettings(t *testing.T) {
 	h := newHarness(t, baseConfig)
-	cfg := strings.Replace(strings.Replace(baseConfig, "one.db", "two.db", 1), `":7979"`, `":8080"`, 1)
+	cfg := strings.Replace(strings.Replace(baseConfig, "one.db", "two.db", 1), `":7979"`, `":8080", url_base: /x`, 1)
 	if err := h.reload(t, cfg); err != nil {
 		t.Fatal(err)
 	}
 	cur := h.r.Current()
-	if cur.Database != "one.db" || cur.Server.Listen != ":7979" {
-		t.Fatalf("running values should be kept: %q %q", cur.Database, cur.Server.Listen)
+	if cur.Database != "one.db" || cur.Server.Listen != ":7979" || cur.Server.URLBase != "" {
+		t.Fatalf("running values should be kept: %q %q %q", cur.Database, cur.Server.Listen, cur.Server.URLBase)
 	}
 	var warned int
 	for _, e := range h.act.Recent(10) {
@@ -217,8 +217,8 @@ func TestReloadRestartRequiredSettings(t *testing.T) {
 			warned++
 		}
 	}
-	if warned != 2 {
-		t.Fatalf("want 2 restart warnings, got %d: %v", warned, h.act.Recent(10))
+	if warned != 3 {
+		t.Fatalf("want 3 restart warnings, got %d: %v", warned, h.act.Recent(10))
 	}
 }
 

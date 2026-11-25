@@ -38,7 +38,7 @@ func downloadClients(cfg *config.Config) map[string]config.DownloadClient {
 }
 
 // Changes lists, in words, the settings that differ between two configs.
-// Restart-required settings (database, server.listen) are not included: see
+// Restart-required settings (database, server.listen, server.url_base) are not included: see
 // restartRequired.
 func Changes(old, cfg *config.Config) []string {
 	var out []string
@@ -143,6 +143,10 @@ func restartRequired(old, cfg *config.Config) []string {
 	if cfg.Server.Listen != old.Server.Listen {
 		out = append(out, fmt.Sprintf("server.listen changed from %q to %q", old.Server.Listen, cfg.Server.Listen))
 		cfg.Server.Listen = old.Server.Listen
+	}
+	if cfg.Server.URLBase != old.Server.URLBase {
+		out = append(out, fmt.Sprintf("server.url_base changed from %q to %q", old.Server.URLBase, cfg.Server.URLBase))
+		cfg.Server.URLBase = old.Server.URLBase
 	}
 	return out
 }

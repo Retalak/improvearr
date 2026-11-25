@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { apiKey, type LogCategory, type LogEntry } from './api'
+import { apiKey, apiURL, type LogCategory, type LogEntry } from './api'
 
 const categories: { id: LogCategory; label: string }[] = [
   { id: 'QUEUED', label: 'Queued' },
@@ -24,7 +24,7 @@ export default function Logs() {
 
   useEffect(() => {
     // EventSource cannot send headers, so the API key goes in the query string.
-    const es = new EventSource(`/api/v1/logs/stream?lines=${MAX}&apikey=${encodeURIComponent(apiKey)}`)
+    const es = new EventSource(apiURL(`/api/v1/logs/stream?lines=${MAX}&apikey=${encodeURIComponent(apiKey)}`))
     es.addEventListener('reset', (ev) => {
       setEntries(JSON.parse((ev as MessageEvent).data) ?? [])
       setConn('live')

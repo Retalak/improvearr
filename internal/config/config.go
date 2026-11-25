@@ -45,6 +45,9 @@ type ActivityLog struct {
 
 type Server struct {
 	Listen string `yaml:"listen" json:"listen"`
+	// URLBase serves the UI and API under a sub path such as "/improvearr",
+	// for a reverse proxy that forwards that path unchanged. Empty serves at "/".
+	URLBase string `yaml:"url_base" json:"url_base,omitempty"`
 	// APIKey authenticates webhooks and API calls (X-Api-Key header or ?apikey=).
 	APIKey string `yaml:"api_key" json:"-"`
 	// Optional basic auth for the web UI. Strongly recommended if exposed.
@@ -218,6 +221,14 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if cfg.Server.APIKey == "" {
 		cfg.Server.APIKey = os.Getenv("IMPROVEARR_API_KEY")
 	}
+	if cfg.Server.URLBase == "" {
+		cfg.Server.URLBase = os.Getenv("IMPROVEARR_URL_BASE")
+	}
+	base, err := normalizeURLBase(cfg.Server.URLBase)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Server.URLBase = base
 	if cfg.Server.APIKey == "" {
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
@@ -316,4 +327,22 @@ func (r Rules) Validate() error {
 	}
 	_, err := r.Schedule.compile()
 	return err
+}
+
+// normalizeURLBase turns "improvearr", "/improvearr/" and so on into
+// "/improvearr", and "" or "/" into "".
+func normalizeURLBase(s string) (string, error) {
+	s = strings.Trim(strings.TrimSpace(s), "/")
+	if s == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(s, "?#%\\ \"'<>") {
+		return "", fmt.Errorf("server.url_base %q: must be a plain path such as /improvearr", s)
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", fmt.Errorf("server.url_base %q: must be a plain path such as /improvearr", s)
+		}
+	}
+	return "/" + s, nil
 }

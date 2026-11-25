@@ -108,7 +108,7 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	if cfg.Server.Username == "" {
 		log.Warn("web UI has no authentication; set server.username/password if it is reachable by others")
 	}
-	log.Info("improvearr started", "listen", cfg.Server.Listen, "version", version,
+	log.Info("improvearr started", "listen", cfg.Server.Listen, "url_base", cfg.Server.URLBase, "version", version,
 		"sonarr", len(cfg.Sonarr), "radarr", len(cfg.Radarr), "download_clients", len(set.Clients),
 		"prowlarr", cfg.Prowlarr != nil, "tracearr", set.Tracearr != nil, "config_watch", watch)
 	dry := ""
