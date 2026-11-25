@@ -1,9 +1,5 @@
 <p align="left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.png" />
-    <img alt="improvearr" src="docs/logo-dark.png" />
-  </picture>
+  <img alt="improvearr" src="docs/logo-dark-solid-bg.png" width="300px" />
 </p>
 
 An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades* and makes them more selective.
