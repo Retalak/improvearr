@@ -56,3 +56,24 @@ sonarr:
 		t.Fatalf("expected a=dry, b=live; got %v %v", cfg.Sonarr[0].DryRun, cfg.Sonarr[1].DryRun)
 	}
 }
+
+func TestURLBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "/": "", "improvearr": "/improvearr", "/improvearr/": "/improvearr",
+		" /a/b ": "/a/b",
+	} {
+		cfg, err := Parse([]byte("server: {url_base: \""+in+"\"}"), "test")
+		if err != nil || cfg.Server.URLBase != want {
+			t.Errorf("url_base %q = %q, %v; want %q", in, cfg.Server.URLBase, err, want)
+		}
+	}
+	for _, in := range []string{"/a//b", "/a/../b", "/a?x", "/a#x", "/a b", "/a%2f"} {
+		if _, err := Parse([]byte("server: {url_base: \""+in+"\"}"), "test"); err == nil {
+			t.Errorf("url_base %q should be rejected", in)
+		}
+	}
+	t.Setenv("IMPROVEARR_URL_BASE", "/env")
+	if cfg, err := Parse(nil, "test"); err != nil || cfg.Server.URLBase != "/env" {
+		t.Errorf("IMPROVEARR_URL_BASE not used: %v %v", cfg, err)
+	}
+}
