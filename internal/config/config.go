@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,6 +129,9 @@ type Tracearr struct {
 
 // Rules are the refinements improvearr layers on top of the *arr decision engine.
 type Rules struct {
+	// QualityProfiles limits upgrades to items whose quality profile is in this list,
+	// by name (case-insensitive) or numeric ID. Empty = every profile.
+	QualityProfiles []string `yaml:"quality_profiles" json:"quality_profiles,omitempty"`
 	// MaxUpgrades caps how many times improvearr will upgrade a single episode/movie. 0 = unlimited.
 	MaxUpgrades int `yaml:"max_upgrades" json:"max_upgrades"`
 	// RepacksBypassMaxUpgrades lets a proper/repack of the existing file's quality
@@ -329,6 +334,7 @@ func (r Rules) clone() Rules {
 		v := *r.DelayBypassFormatScore
 		r.DelayBypassFormatScore = &v
 	}
+	r.QualityProfiles = slices.Clone(r.QualityProfiles)
 	return r
 }
 
@@ -349,8 +355,28 @@ func (r Rules) Validate() error {
 	default:
 		return fmt.Errorf("schedule.gate must be import, download or both, got %q", r.Schedule.Gate)
 	}
+	for _, p := range r.QualityProfiles {
+		if strings.TrimSpace(p) == "" {
+			return errors.New("quality_profiles entries must not be empty")
+		}
+	}
 	_, err := r.Schedule.compile()
 	return err
+}
+
+// UpgradesProfile reports whether upgrades are enabled for the quality profile
+// with this ID and name: QualityProfiles is empty, or lists its name or ID.
+func (r Rules) UpgradesProfile(id int, name string) bool {
+	if len(r.QualityProfiles) == 0 {
+		return true
+	}
+	for _, p := range r.QualityProfiles {
+		p = strings.TrimSpace(p)
+		if strings.EqualFold(p, strings.TrimSpace(name)) || p == strconv.Itoa(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeURLBase turns "improvearr", "/improvearr/" and so on into
