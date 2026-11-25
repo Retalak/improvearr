@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -124,7 +125,8 @@ CREATE TABLE IF NOT EXISTS upgrades (
 	instance TEXT NOT NULL,
 	item_id INTEGER NOT NULL,
 	candidate_id INTEGER NOT NULL REFERENCES candidates(id),
-	at INTEGER NOT NULL
+	at INTEGER NOT NULL,
+	repack INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_upgrades_item ON upgrades(instance, item_id);
 
@@ -159,16 +161,17 @@ func Open(path string) (*Store, error) {
 
 // migrate adds columns introduced after a database was created.
 func migrate(db *sql.DB) error {
-	added := []struct{ name, def string }{
-		{"manual", "INTEGER NOT NULL DEFAULT 0"},
+	added := []struct{ table, name, def string }{
+		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0"},
+		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('candidates') WHERE name=?`, col.name).Scan(&n); err != nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, col.table, col.name).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE candidates ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+			if _, err := db.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
 				return err
 			}
 		}
@@ -405,25 +408,29 @@ func (s *Store) SupersedeGroup(ctx context.Context, groupKey string, winner int6
 	return err
 }
 
-func (s *Store) RecordUpgrade(ctx context.Context, instance string, itemIDs []int, candidateID int64) error {
+// RecordUpgrade records that candidateID upgraded itemIDs. Items also in
+// repacks were a proper/repack of the existing file's quality.
+func (s *Store) RecordUpgrade(ctx context.Context, instance string, itemIDs, repacks []int, candidateID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for _, id := range itemIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO upgrades (instance, item_id, candidate_id, at) VALUES (?,?,?,?)`,
-			instance, id, candidateID, unix(time.Now())); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO upgrades (instance, item_id, candidate_id, at, repack) VALUES (?,?,?,?,?)`,
+			instance, id, candidateID, unix(time.Now()), slices.Contains(repacks, id)); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func (s *Store) UpgradeCount(ctx context.Context, instance string, itemID int) (int, error) {
+// UpgradeCount returns how many times an item was upgraded, leaving out
+// propers/repacks when excludeRepacks is set.
+func (s *Store) UpgradeCount(ctx context.Context, instance string, itemID int, excludeRepacks bool) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM upgrades WHERE instance=? AND item_id=?`,
-		instance, itemID).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM upgrades WHERE instance=? AND item_id=? AND (repack=0 OR NOT ?)`,
+		instance, itemID, excludeRepacks).Scan(&n)
 	return n, err
 }
 
