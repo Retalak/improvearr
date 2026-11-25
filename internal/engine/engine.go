@@ -184,6 +184,7 @@ type evaluation struct {
 	reason  string // human-readable decision
 	ok      bool   // qualifies as an upgrade under all rules except timing
 	current string // label of the existing file(s)
+	repacks []int  // item IDs for which the release is a proper/repack of the existing file
 }
 
 func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*evaluation, error) {
@@ -227,6 +228,9 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 			return ev, nil
 		}
 		reasons = append(reasons, v.Reason)
+		if v.Repack {
+			ev.repacks = append(ev.repacks, item.ID)
+		}
 	}
 	if withFile == 0 {
 		ev.missing = true
@@ -246,11 +250,12 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 
 // limitReached reports why max_upgrades blocks the upgrade v of itemID, or "" if it doesn't.
 func (e *Engine) limitReached(ctx context.Context, inst *Instance, itemID int, v Verdict) (string, error) {
-	max := inst.Config.Rules.MaxUpgrades
-	if max <= 0 || (v.Repack && inst.Config.Rules.RepacksBypassMaxUpgrades) {
+	rules := inst.Config.Rules
+	max := rules.MaxUpgrades
+	if max <= 0 || (v.Repack && rules.RepacksBypassMaxUpgrades) {
 		return "", nil
 	}
-	n, err := e.store.UpgradeCount(ctx, inst.Config.Name, itemID)
+	n, err := e.store.UpgradeCount(ctx, inst.Config.Name, itemID, rules.RepacksBypassMaxUpgrades)
 	if err != nil || n < max {
 		return "", err
 	}

@@ -297,7 +297,7 @@ func TestImportModeFullLifecycle(t *testing.T) {
 		h.sonarr.imports[0][0].SeriesID != 1 || h.sonarr.imports[0][0].EpisodeIDs[0] != 10 {
 		t.Fatalf("unexpected import command: %+v", h.sonarr.imports)
 	}
-	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 1 {
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 1 {
 		t.Fatalf("expected 1 recorded upgrade, got %d", n)
 	}
 	if len(h.client.removed) != 0 {
@@ -428,26 +428,57 @@ func TestRepacksBypassMaxUpgrades(t *testing.T) {
 			h := setup(t, "push", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: bypass}, nil)
 			h.sonarr.profile.UpgradeAllowed = true
 
-			h.submit(t, "Show.S01E02.1080p.WEB-DL")
-			h.e.Tick(ctx)
-			if len(h.sonarr.pushed) != 1 {
-				t.Fatalf("expected the first upgrade to be pushed, got %v", h.sonarr.pushed)
-			}
-			// The fake still reports the 720p file, so a 720p PROPER is a repack of it.
-			repack := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
-			if bypass {
-				if repack.Status != store.StatusHeld {
-					t.Fatalf("repack should bypass the limit, got %s (%s)", repack.Status, repack.Reason)
-				}
-				// Other upgrades are still limited.
-				if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
-					!strings.Contains(c.Reason, "limit") {
+			// The fake keeps reporting the 720p file, so a 720p PROPER is always a repack of it.
+			const repack = "Show.S01E02.720p.WEB-DL.PROPER"
+			if !bypass {
+				h.submit(t, "Show.S01E02.1080p.WEB-DL")
+				h.e.Tick(ctx)
+				if c := h.submit(t, repack); c.Status != store.StatusRejected || !strings.Contains(c.Reason, "limit") {
 					t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
 				}
-			} else if repack.Status != store.StatusRejected || !strings.Contains(repack.Reason, "limit") {
-				t.Fatalf("expected upgrade limit rejection, got %s (%s)", repack.Status, repack.Reason)
+				return
+			}
+			// Repacks get through at the limit and don't use it up.
+			for _, title := range []string{repack, "Show.S01E02.1080p.WEB-DL", repack + ".2"} {
+				if c := h.submit(t, title); c.Status != store.StatusHeld {
+					t.Fatalf("%s: expected held, got %s (%s)", title, c.Status, c.Reason)
+				}
+				h.e.Tick(ctx)
+			}
+			if len(h.sonarr.pushed) != 3 {
+				t.Fatalf("expected 3 pushes, got %v", h.sonarr.pushed)
+			}
+			if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, true); n != 1 {
+				t.Fatalf("expected 1 counted upgrade, got %d", n)
+			}
+			// Other upgrades are still limited.
+			if c := h.submit(t, "Show.S01E02.1080p.WEB-DL.GOOD"); c.Status != store.StatusRejected ||
+				!strings.Contains(c.Reason, "limit reached (1/1)") {
+				t.Fatalf("expected upgrade limit rejection, got %s (%s)", c.Status, c.Reason)
 			}
 		})
+	}
+}
+
+func TestImportRepackNotCounted(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{MaxUpgrades: 1, RepacksBypassMaxUpgrades: true}, nil)
+
+	c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	h.e.Tick(ctx) // starts the download
+	h.client.finishAll()
+	h.e.Tick(ctx) // imports it
+	if got := h.get(t, c.ID); got.Status != store.StatusImported {
+		t.Fatalf("expected imported, got %s (%s)", got.Status, got.Reason)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 1 {
+		t.Fatalf("expected the repack recorded, got %d", n)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, true); n != 0 {
+		t.Fatalf("the repack should not count toward max_upgrades, got %d", n)
+	}
+	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL"); c.Status != store.StatusHeld {
+		t.Fatalf("a quality upgrade should still be allowed, got %s (%s)", c.Status, c.Reason)
 	}
 }
 
@@ -780,7 +811,7 @@ func TestPurgeRemovedMedia(t *testing.T) {
 	if exists() {
 		t.Fatal("upgrade kept after its series was removed from Sonarr")
 	}
-	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10); n != 0 {
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 0 {
 		t.Fatalf("upgrade history left behind: %d", n)
 	}
 }
