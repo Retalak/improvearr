@@ -61,6 +61,7 @@ sonarr:
     # rules:                  # optional per-instance overrides of the global rules
     #   max_upgrades: 1
     #   repacks_bypass_max_upgrades: true
+    #   repacks_skip_delay: true
 
 radarr:
   - name: radarr
@@ -95,6 +96,11 @@ rules:
   # Hold a qualifying upgrade this long, starting from the first qualifying release for that item.
   # Better releases that arrive during the hold replace it; the best one is downloaded.
   delay: 6h
+
+  # Grab propers/repacks of the existing file's quality without waiting for the delay.
+  # The schedule and playback gate still apply, and other releases for the item keep
+  # their own delay. Default false.
+  repacks_skip_delay: false
 
   # Skip the delay for releases good enough not to wait for. Off when unset.
   # delay_bypass_quality: a quality or quality group name from the item's profile

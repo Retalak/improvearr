@@ -11,10 +11,22 @@ import (
 )
 
 // processGroup handles a group of held releases for the same item(s) whose delay has elapsed.
+// Only the releases that are due take part: a proper/repack queued with
+// repacks_skip_delay can be due while the rest of its group still waits.
 func (e *Engine) processGroup(ctx context.Context, group string) error {
-	held, err := e.store.Held(ctx, group)
-	if err != nil || len(held) == 0 {
+	all, err := e.store.Held(ctx, group)
+	if err != nil {
 		return err
+	}
+	now := e.now()
+	var held []store.Candidate
+	for _, c := range all {
+		if !c.HoldUntil.After(now) {
+			held = append(held, c)
+		}
+	}
+	if len(held) == 0 {
+		return nil
 	}
 	inst, ok := e.Instance(held[0].Instance)
 	if !ok {
@@ -28,38 +40,49 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		return err
 	} else if busy {
 		// Wait for the in-flight release to finish; these are re-evaluated against the result.
-		return e.store.SetGroupReason(ctx, group, "waiting: another release for this item is in flight")
+		return e.store.SetGroupReason(ctx, group, "waiting: another release for this item is in flight", now)
 	}
 
 	missing := strings.HasPrefix(group, "missing:")
 	rules := inst.Config.Rules
-	now := e.now()
 
 	if !missing {
 		// In dry run nothing expires: releases are held for as long as it is on.
-		if !inst.Config.DryRun && rules.MaxHold > 0 && now.After(held[0].HoldUntil.Add(rules.MaxHold.D())) {
+		// Releases sharing the group's delay timer expire together; one that
+		// skipped the delay expires on its own deadline.
+		if !inst.Config.DryRun && rules.MaxHold > 0 {
+			var kept, expired []store.Candidate
 			for _, c := range held {
-				_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
+				if now.After(c.HoldUntil.Add(rules.MaxHold.D())) {
+					_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
+					expired = append(expired, c)
+				} else {
+					kept = append(kept, c)
+				}
 			}
-			e.act.Printf(activity.Info, "%s expired with %d other queued release(s): held longer than max_hold",
-				describe(&held[0]), len(held)-1)
-			return nil
+			if len(expired) > 0 {
+				e.act.Printf(activity.Info, "%s expired with %d other queued release(s): held longer than max_hold",
+					describe(&expired[0]), len(expired)-1)
+			}
+			if held = kept; len(held) == 0 {
+				return nil
+			}
 		}
 		// In import mode only the download is gated here; schedule/playback for the
 		// import itself are checked once the download finishes. In push mode the
 		// push *is* the import trigger, so every gate applies now.
 		scheduleGated := rules.Schedule.GatesDownload() || (!inst.importMode() && rules.Schedule.GatesImport())
 		if scheduleGated && !rules.Schedule.Allows(now) {
-			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule")
+			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule", now)
 		}
 		if !inst.importMode() && rules.Playback.Enabled && e.Tracearr() != nil {
 			watching, who, err := e.isPlaying(ctx, inst, &held[0])
 			if err != nil {
 				e.act.Errorf("%s: tracearr unavailable: %v", describe(&held[0]), err)
-				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error())
+				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error(), now)
 			}
 			if watching {
-				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who)
+				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who, now)
 			}
 		}
 	}
@@ -123,7 +146,17 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 	}
 	e.log.Info("download started", "instance", inst.Config.Name, "title", c.Title, "client", client.Name())
 	e.act.Printf(activity.Active, "%s download started via %s%s", describe(c), client.Name(), manualTag(c))
-	return true, e.store.SupersedeGroup(ctx, c.GroupKey, c.ID)
+	return true, e.supersede(ctx, c)
+}
+
+// supersede marks the rest of c's group superseded now that c is on its way.
+// A forced release beats the whole group; otherwise releases still waiting out
+// their delay stay held and are re-checked against the result later.
+func (e *Engine) supersede(ctx context.Context, c *store.Candidate) error {
+	if c.Manual {
+		return e.store.SupersedeGroup(ctx, c.GroupKey, c.ID)
+	}
+	return e.store.SupersedeDue(ctx, c.GroupKey, c.ID, e.now())
 }
 
 // push hands a release to the *arr's /release/push endpoint;
@@ -148,7 +181,7 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 	if err := e.store.Save(ctx, c); err != nil {
 		return true, err
 	}
-	if err := e.store.SupersedeGroup(ctx, c.GroupKey, c.ID); err != nil {
+	if err := e.supersede(ctx, c); err != nil {
 		return true, err
 	}
 	if !missing {

@@ -133,6 +133,9 @@ type Rules struct {
 	// through even when max_upgrades has been reached, and leaves propers/repacks
 	// out of the count.
 	RepacksBypassMaxUpgrades bool `yaml:"repacks_bypass_max_upgrades" json:"repacks_bypass_max_upgrades"`
+	// RepacksSkipDelay grabs a proper/repack of the existing file's quality
+	// without waiting for Delay. The schedule and playback gates still apply.
+	RepacksSkipDelay bool `yaml:"repacks_skip_delay" json:"repacks_skip_delay"`
 	// Delay holds a qualifying upgrade this long (measured from the first qualifying
 	// release for the item) so a better release can supersede it.
 	Delay Duration `yaml:"delay" json:"delay"`
