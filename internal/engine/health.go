@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 // connectionTimeout bounds each connection check, so an unreachable host
@@ -41,8 +42,10 @@ func (e *Engine) services() []service {
 // CheckConnections connects to every Sonarr/Radarr instance, download client
 // and Tracearr, and writes each failure to the activity log as it occurs (on
 // every check while a service stays down), so connection and login problems
-// show up even when nothing is downloading or importing. Recoveries, and the
-// first successful check after start-up, are logged as INFO.
+// show up even when nothing is downloading or importing. A rejected login is
+// logged once: its client stops contacting the service until the config
+// changes or improvearr restarts. Recoveries, and the first successful check
+// after start-up, are logged as INFO.
 func (e *Engine) CheckConnections(ctx context.Context) {
 	svcs := e.services()
 	errs := make([]error, len(svcs))
@@ -66,19 +69,22 @@ func (e *Engine) CheckConnections(ctx context.Context) {
 	first := e.health == nil
 	prev := e.health
 	// Rebuilt each check, so a service removed by a config reload is forgotten.
-	e.health = make(map[string]bool, len(svcs))
+	e.health = make(map[string]error, len(svcs))
 	var connected []string
 	for i, s := range svcs {
 		err := errs[i]
-		wasDown, seen := prev[s.name]
-		e.health[s.name] = err != nil
+		prevErr, seen := prev[s.name]
+		e.health[s.name] = err
 		switch {
+		case err != nil && err == prevErr && errors.Is(err, loginguard.ErrSuspended):
+			// Already logged, and this client is not retrying. A client rebuilt
+			// by a config reload reports a new error, so it is logged again.
 		case err != nil:
 			e.log.Warn("connection check failed", "service", s.name, "err", err)
 			e.act.Errorf("%s", connectionError(s.name, err))
 		case first || !seen:
 			connected = append(connected, s.name)
-		case wasDown:
+		case prevErr != nil:
 			e.act.Printf(activity.Info, "connected to %s again", s.name)
 		}
 	}

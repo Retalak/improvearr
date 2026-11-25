@@ -2,9 +2,12 @@ package arr
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Retalak/improvearr/internal/loginguard"
 )
 
 func serve(t *testing.T, routes map[string]string) *httptest.Server {
@@ -91,5 +94,28 @@ func TestRadarrCurrentFilesWithoutHasFile(t *testing.T) {
 	got, err := c.CurrentFiles(context.Background(), []int{614})
 	if err != nil || got[614] != 973 {
 		t.Fatalf("got %v, err %v", got, err)
+	}
+}
+
+// After the API key is rejected the client sends nothing more.
+func TestRejectedAPIKeyIsNotRetried(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := New("sonarr", Sonarr, srv.URL, "bad")
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if err := c.Ping(ctx); !errors.Is(err, loginguard.ErrSuspended) {
+			t.Fatalf("ping %d: want a suspended login, got %v", i, err)
+		}
+	}
+	if _, err := c.Parse(ctx, "Show.S01E01"); !errors.Is(err, loginguard.ErrSuspended) {
+		t.Fatalf("parse: want a suspended login, got %v", err)
+	}
+	if hits != 1 {
+		t.Fatalf("server contacted %d times, want 1", hits)
 	}
 }
