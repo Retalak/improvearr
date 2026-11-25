@@ -204,6 +204,8 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		return nil, err
 	}
 
+	excluded := profileExcluded(inst, parsed.Media.QualityProfileID, ev.profile)
+
 	withFile := 0
 	var reasons, current []string
 	for _, item := range parsed.Items {
@@ -217,6 +219,10 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		withFile++
 		current = append(current, fmt.Sprintf("%s (%d)", f.Quality.Quality.Name, f.CustomFormatScore))
 		ev.current = strings.Join(current, ", ")
+		if excluded != "" {
+			ev.reason = excluded
+			return ev, nil
+		}
 		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
 		if !v.Upgrade {
 			ev.reason = prefixItem(c.Kind, parsed.Items, item, v.Reason)
@@ -248,6 +254,19 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		ev.reason += fmt.Sprintf(" (+%d more)", len(reasons)-1)
 	}
 	return ev, nil
+}
+
+// profileExcluded reports why the rules' quality_profiles leave out the
+// profile with this ID, or "" if upgrades are enabled for it.
+func profileExcluded(inst *Instance, id int, p *arr.QualityProfile) string {
+	name := ""
+	if p != nil {
+		name = p.Name
+	}
+	if inst.Config.Rules.UpgradesProfile(id, name) {
+		return ""
+	}
+	return fmt.Sprintf("quality profile %q is not in quality_profiles", name)
 }
 
 // limitReached reports why max_upgrades blocks the upgrade v of itemID, or "" if it doesn't.

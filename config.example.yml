@@ -86,6 +86,12 @@ tracearr:
 
 # Global rules. Every field can be overridden per instance under `rules:`.
 rules:
+  # Only upgrade items that use one of these quality profiles, by name (case-insensitive) or ID.
+  # Unset or empty = every profile. Profiles differ per instance, so this is usually set
+  # under an instance's own `rules:`; `quality_profiles: []` there re-enables every profile.
+  # Items without a file are unaffected (see `missing`).
+  # quality_profiles: ["HD-1080p", "Ultra-HD"]
+
   # Never upgrade the same episode/movie more than this many times via improvearr (0 = unlimited).
   max_upgrades: 3
 

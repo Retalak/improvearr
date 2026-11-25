@@ -103,3 +103,28 @@ sonarr:
 		t.Fatalf("c: expected both off, got %v %q", c.DelayBypassFormatScore, c.DelayBypassQuality)
 	}
 }
+
+func TestQualityProfiles(t *testing.T) {
+	cfg, err := Parse([]byte(`rules:
+  quality_profiles: [HD-1080p, "4"]
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, rules: {quality_profiles: []}}
+`), "c.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cfg.Sonarr[0].Rules, cfg.Sonarr[1].Rules
+	if !a.UpgradesProfile(1, "hd-1080p") || !a.UpgradesProfile(4, "Any") || a.UpgradesProfile(2, "Anime") {
+		t.Fatalf("a should only upgrade HD-1080p and profile 4: %v", a.QualityProfiles)
+	}
+	if !b.UpgradesProfile(2, "Anime") {
+		t.Fatalf("an empty override should upgrade every profile: %v", b.QualityProfiles)
+	}
+	if (Rules{}).UpgradesProfile(7, "Whatever") != true {
+		t.Fatal("unset quality_profiles should upgrade every profile")
+	}
+	if _, err := Parse([]byte("rules: {quality_profiles: [\" \"]}\nsonarr: [{name: s, url: http://s, api_key: k, mode: push}]"), "c.yml"); err == nil {
+		t.Fatal("blank quality_profiles entry should fail")
+	}
+}
