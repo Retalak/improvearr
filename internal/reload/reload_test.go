@@ -19,7 +19,7 @@ import (
 
 const baseConfig = `
 database: one.db
-server: {listen: ":7979", api_key: key1}
+server: {listen: ":7979", api_key: key1-0123456789abcdefghij}
 download_clients:
   - {name: qb, type: qbittorrent, url: http://qb}
 sonarr:
@@ -229,16 +229,40 @@ func TestReloadUnchanged(t *testing.T) {
 	}
 }
 
-func TestReloadKeepsGeneratedAPIKey(t *testing.T) {
+func TestReloadUsesSavedAPIKey(t *testing.T) {
 	t.Setenv("IMPROVEARR_API_KEY", "")
-	yml := strings.Replace(baseConfig, ", api_key: key1", "", 1)
+	yml := strings.Replace(baseConfig, ", api_key: key1-0123456789abcdefghij", "", 1)
 	h := newHarness(t, yml)
+	if h.start.Server.APIKey != "" {
+		t.Fatalf("Parse set a key: %q", h.start.Server.APIKey)
+	}
+	// What main does at start-up.
+	if _, err := config.ResolveAPIKey(context.Background(), h.start, h.st); err != nil {
+		t.Fatal(err)
+	}
 	key := h.start.Server.APIKey
 	if err := h.reload(t, strings.Replace(yml, "delay: 1h", "delay: 2h", 1)); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.r.Current().Server.APIKey; got != key {
-		t.Fatalf("generated key changed on reload: %q -> %q", key, got)
+		t.Fatalf("saved key changed on reload: %q -> %q", key, got)
+	}
+}
+
+func TestReloadRemovingAPIKeyUsesSavedKey(t *testing.T) {
+	t.Setenv("IMPROVEARR_API_KEY", "")
+	h := newHarness(t, baseConfig)
+	// A key that is too short is ignored like a missing one.
+	if err := h.reload(t, strings.Replace(baseConfig, "key1-0123456789abcdefghij", "short", 1)); err != nil {
+		t.Fatal(err)
+	}
+	cur := h.r.Current().Server
+	saved, ok, err := h.st.GetString(context.Background(), config.StoredAPIKeyName)
+	if err != nil || !ok {
+		t.Fatalf("no saved key: %v", err)
+	}
+	if cur.APIKey != saved || !cur.APIKeyStored || len(cur.APIKeyIgnored) != 1 {
+		t.Fatalf("server = %+v, saved key %q", cur, saved)
 	}
 }
 

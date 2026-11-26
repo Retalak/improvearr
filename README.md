@@ -144,6 +144,18 @@ Open http://localhost:7979. The UI has these tabs:
 - **Upgraded**, **Rejected** and **All releases:** history.
 - **Logs:** the activity log, updated live. You can filter it by category or text.
 
+### API key
+
+autobrr, webhooks and the UI authenticate with improvearr's API key (the `X-Api-Key` header or `?apikey=`). improvearr uses the first valid key it finds:
+
+1. `server.api_key` in the config,
+2. the `IMPROVEARR_API_KEY` environment variable,
+3. the key saved in the database.
+
+If neither the config nor the environment gives a valid key, improvearr generates one on first start-up, saves it in the database and keeps using it after restarts. It's 32 lowercase hex characters, the same format as Sonarr and Radarr keys. The key is logged at start-up (`no valid server.api_key configured; generated one …`, and `using the API key saved in the database` on later starts), so you can copy it into autobrr.
+
+A key is not valid if it's shorter than 20 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
+
 ### Reverse proxy
 
 On its own subdomain (`improvearr.example.com`), improvearr needs no extra settings. To serve it under a sub path such as `https://example.com/improvearr/`, set `url_base` and have the proxy pass the path through unchanged:
@@ -193,7 +205,7 @@ A reload changes nothing if:
 - the file doesn't parse or fails validation. The error is logged and the running settings stay as they are.
 - it removes or renames an instance that still has queued or in-flight releases, or a download client that still has releases downloading or importing. Applying it would fail those releases and could leave downloads in the client that improvearr no longer tracks. Let them finish or reject them, then save the config again.
 
-If no `server.api_key` is set, the temporary key generated at start-up is kept across reloads.
+If you remove `server.api_key` (or set it to a key that isn't valid) while improvearr runs, the key saved in the database is used, and one is generated and saved if there isn't one yet. See [API key](#api-key).
 
 ### Release history
 
