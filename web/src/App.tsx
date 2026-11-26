@@ -83,12 +83,6 @@ interface Group {
   color: string
 }
 
-function hash(s: string) {
-  let h = 5381
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
-  return Math.abs(h)
-}
-
 // The order the engine tries a group's releases in (store.Held): the first is grabbed.
 const byPick = (a: Candidate, b: Candidate) =>
   b.qualityRank - a.qualityRank ||
@@ -102,17 +96,19 @@ function groupRows(rows: Candidate[]): Group[] {
     const key = c.groupKey || `#${c.id}`
     byKey.set(key, [...(byKey.get(key) ?? []), c])
   }
-  // Colors follow the key so a group keeps its color across refreshes, but no
-  // two groups on screen share one until the palette runs out.
-  const used = new Set<number>()
-  return [...byKey].map(([key, rs]) => {
-    if (rs.length < 2) return { key, rows: rs, color: '' }
-    let i = hash(key) % groupColors.length
-    for (let n = 0; used.has(i) && n < groupColors.length; n++) i = (i + 1) % groupColors.length
-    if (used.size === groupColors.length) used.clear()
-    used.add(i)
-    return { key, rows: [...rs].sort(byPick), color: groupColors[i] }
-  })
+  // Colors go by age: the oldest group on screen gets the palette's first color,
+  // the next oldest the second, and so on, cycling once the palette runs out.
+  // Candidate ids grow as releases arrive, so a group's lowest id is its age.
+  const groups = [...byKey].map(([key, rs]) => ({ key, rows: rs, oldest: Math.min(...rs.map((c) => c.id)) }))
+  const rank = new Map(
+    groups
+      .filter((g) => g.rows.length > 1)
+      .sort((a, b) => a.oldest - b.oldest)
+      .map((g, i) => [g.key, groupColors[i % groupColors.length]]),
+  )
+  return groups.map(({ key, rows: rs }) =>
+    rs.length < 2 ? { key, rows: rs, color: '' } : { key, rows: [...rs].sort(byPick), color: rank.get(key)! },
+  )
 }
 
 function GroupHead({ g }: { g: Group }) {
