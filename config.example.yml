@@ -155,8 +155,8 @@ rules:
   download_timeout: 24h
 
   # What to do with a torrent that reaches download_timeout: delete (default; remove
-  # and blocklist) | delete_if_empty (only if nothing has downloaded; otherwise keep
-  # waiting) | none (keep waiting). Usenet downloads are always removed.
+  # and blocklist) | delete_if_empty (remove and blocklist only if stalled at 0%;
+  # otherwise keep waiting) | none (keep waiting). Usenet downloads are always removed.
   torrent_timeout_action: delete_if_empty   # avoid hnr
 
   # Remove torrents from the client after import (default false: keep seeding;
