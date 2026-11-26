@@ -4,7 +4,7 @@
 
 server:
   listen: ":7979"
-  api_key: "change-me-to-a-long-random-string"  # used by autobrr/webhooks and the UI
+  # api_key: ""     # used by autobrr/webhooks and the UI (32+ characters); unset = generated and saved on first start
   # username: admin                             # optional basic auth for the UI (recommended)
   # password: secret
   # url_base: /improvearr                       # serve under a sub path behind a reverse proxy (restart to change)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,9 @@ func (r *Reloader) applyLocked(ctx context.Context, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	keepGeneratedAPIKey(old, cfg)
+	if err := r.resolveAPIKey(ctx, old, cfg); err != nil {
+		return err
+	}
 	restart := restartRequired(old, cfg)
 	for _, msg := range restart {
 		r.Log.Warn("config setting needs a restart", "change", msg)
@@ -145,10 +148,45 @@ func (r *Reloader) applyLocked(ctx context.Context, raw []byte) error {
 
 	r.Log.Info("config reloaded", "changes", strings.Join(changes, "; "))
 	r.Activity.Printf(activity.Info, "config reloaded: %s", strings.Join(changes, "; "))
-	if cfg.Server.APIKey != old.Server.APIKey && cfg.Server.APIKeyGenerated {
-		r.Log.Warn("no server.api_key configured; generated a temporary one (it changes on restart)", "key", cfg.Server.APIKey)
+	return nil
+}
+
+// resolveAPIKey uses the key saved in the database when the reloaded config
+// gives no valid one (generating it if none is saved yet), and warns about a
+// newly ignored key.
+func (r *Reloader) resolveAPIKey(ctx context.Context, old, cfg *config.Config) error {
+	if !slices.Equal(cfg.Server.APIKeyIgnored, old.Server.APIKeyIgnored) {
+		LogIgnoredAPIKeys(r.Log, r.Activity, cfg)
+	}
+	if r.Store == nil {
+		if cfg.Server.APIKey == "" {
+			cfg.Server.APIKey, cfg.Server.APIKeyStored = old.Server.APIKey, old.Server.APIKeyStored
+		}
+		return nil
+	}
+	generated, err := config.ResolveAPIKey(ctx, cfg, r.Store)
+	if err != nil {
+		return err
+	}
+	if generated {
+		LogGeneratedAPIKey(r.Log, cfg)
 	}
 	return nil
+}
+
+// LogIgnoredAPIKeys warns about each configured API key that was not valid.
+func LogIgnoredAPIKeys(log *slog.Logger, act *activity.Log, cfg *config.Config) {
+	for _, msg := range cfg.Server.APIKeyIgnored {
+		log.Warn("invalid API key not used", "reason", msg)
+		act.Printf(activity.Info, "warning: %s; using the API key saved in the database instead", msg)
+	}
+}
+
+// LogGeneratedAPIKey logs a key ResolveAPIKey has just generated, so the
+// user can give it to autobrr and other webhooks.
+func LogGeneratedAPIKey(log *slog.Logger, cfg *config.Config) {
+	log.Warn("no valid server.api_key configured; generated one and saved it in the database (it is kept across restarts)",
+		"key", cfg.Server.APIKey)
 }
 
 // Watch checks the config file every interval and reloads it when its content

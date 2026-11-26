@@ -2,8 +2,6 @@
 package config
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -55,8 +53,12 @@ type Server struct {
 	// Optional basic auth for the web UI. Strongly recommended if exposed.
 	Username string `yaml:"username" json:"username,omitempty"`
 	Password string `yaml:"password" json:"-"`
-	// APIKeyGenerated is true when no key was configured and a random one was made.
-	APIKeyGenerated bool `yaml:"-" json:"-"`
+	// APIKeyStored is true when the key is the one saved in the database
+	// (see ResolveAPIKey), because the config and environment gave no valid key.
+	APIKeyStored bool `yaml:"-" json:"-"`
+	// APIKeyIgnored explains each configured key that was not valid and so
+	// was not used (see CheckAPIKey).
+	APIKeyIgnored []string `yaml:"-" json:"-"`
 }
 
 type ArrInstance struct {
@@ -238,6 +240,20 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 	return []byte(`"` + time.Duration(d).String() + `"`), nil
 }
 
+// validAPIKey returns k trimmed, or "" (noting why in srv.APIKeyIgnored) if
+// it is set but not valid. An unset key is left to ResolveAPIKey.
+func validAPIKey(srv *Server, source, k string) string {
+	k = strings.TrimSpace(k)
+	if k == "" {
+		return ""
+	}
+	if err := CheckAPIKey(k); err != nil {
+		srv.APIKeyIgnored = append(srv.APIKeyIgnored, fmt.Sprintf("%s ignored: %v", source, err))
+		return ""
+	}
+	return k
+}
+
 // Load reads and validates a config file, applying defaults and per-instance overrides.
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
@@ -262,8 +278,9 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
+	cfg.Server.APIKey = validAPIKey(&cfg.Server, "server.api_key", cfg.Server.APIKey)
 	if cfg.Server.APIKey == "" {
-		cfg.Server.APIKey = os.Getenv("IMPROVEARR_API_KEY")
+		cfg.Server.APIKey = validAPIKey(&cfg.Server, "IMPROVEARR_API_KEY", os.Getenv("IMPROVEARR_API_KEY"))
 	}
 	if cfg.Server.URLBase == "" {
 		cfg.Server.URLBase = os.Getenv("IMPROVEARR_URL_BASE")
@@ -273,12 +290,6 @@ func Parse(raw []byte, name string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Server.URLBase = base
-	if cfg.Server.APIKey == "" {
-		b := make([]byte, 16)
-		_, _ = rand.Read(b)
-		cfg.Server.APIKey = hex.EncodeToString(b)
-		cfg.Server.APIKeyGenerated = true
-	}
 	if cfg.Prowlarr != nil && cfg.Prowlarr.Interval == 0 {
 		cfg.Prowlarr.Interval = Duration(DefaultProwlarrInterval)
 	}
