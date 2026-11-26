@@ -19,7 +19,7 @@ import (
 
 const baseConfig = `
 database: one.db
-server: {listen: ":7979", api_key: key1-0123456789abcdefghij}
+server: {listen: ":7979", api_key: key1-0123456789abcdefghijklmnopqrs}
 download_clients:
   - {name: qb, type: qbittorrent, url: http://qb}
 sonarr:
@@ -231,7 +231,7 @@ func TestReloadUnchanged(t *testing.T) {
 
 func TestReloadUsesSavedAPIKey(t *testing.T) {
 	t.Setenv("IMPROVEARR_API_KEY", "")
-	yml := strings.Replace(baseConfig, ", api_key: key1-0123456789abcdefghij", "", 1)
+	yml := strings.Replace(baseConfig, ", api_key: key1-0123456789abcdefghijklmnopqrs", "", 1)
 	h := newHarness(t, yml)
 	if h.start.Server.APIKey != "" {
 		t.Fatalf("Parse set a key: %q", h.start.Server.APIKey)
@@ -253,7 +253,7 @@ func TestReloadRemovingAPIKeyUsesSavedKey(t *testing.T) {
 	t.Setenv("IMPROVEARR_API_KEY", "")
 	h := newHarness(t, baseConfig)
 	// A key that is too short is ignored like a missing one.
-	if err := h.reload(t, strings.Replace(baseConfig, "key1-0123456789abcdefghij", "short", 1)); err != nil {
+	if err := h.reload(t, strings.Replace(baseConfig, "key1-0123456789abcdefghijklmnopqrs", "short", 1)); err != nil {
 		t.Fatal(err)
 	}
 	cur := h.r.Current().Server

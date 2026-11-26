@@ -10,7 +10,7 @@ import (
 
 // MinAPIKeyLength is the shortest server API key accepted. Shorter keys in the
 // config or IMPROVEARR_API_KEY are ignored, as if none were set.
-const MinAPIKeyLength = 20
+const MinAPIKeyLength = 32
 
 // StoredAPIKeyName is the store key under which a generated API key is saved.
 const StoredAPIKeyName = "api_key"

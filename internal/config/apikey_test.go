@@ -20,13 +20,13 @@ func (m memKeys) SetString(_ context.Context, k, v string) error {
 	return nil
 }
 
-const validKey = "0123456789abcdefghijklmnop"
+const validKey = "0123456789abcdefghijklmnopqrstuv"
 
 func TestCheckAPIKey(t *testing.T) {
 	for k, ok := range map[string]bool{
 		validKey:                            true,
-		strings.Repeat("a", 20):             true,
-		strings.Repeat("a", 19):             false,
+		strings.Repeat("a", 32):             true,
+		strings.Repeat("a", 31):             false,
 		"":                                  false,
 		"change-me-to-a-long-random-string": false,
 	} {

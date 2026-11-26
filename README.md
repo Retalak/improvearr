@@ -154,7 +154,7 @@ autobrr, webhooks and the UI authenticate with improvearr's API key (the `X-Api-
 
 If neither the config nor the environment gives a valid key, improvearr generates one on first start-up, saves it in the database and keeps using it after restarts. It's 32 lowercase hex characters, the same format as Sonarr and Radarr keys. The key is logged at start-up (`no valid server.api_key configured; generated one …`, and `using the API key saved in the database` on later starts), so you can copy it into autobrr.
 
-A key is not valid if it's shorter than 20 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
+A key is not valid if it's shorter than 32 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
 
 ### Reverse proxy
 
