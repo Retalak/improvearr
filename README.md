@@ -40,13 +40,7 @@ Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr i
 
 improvearr downloads upgrades **itself**, into a download client category Sonarr/Radarr don't watch. When the rules allow, it asks the *arr to import the file with a **manual import**:
 
-```
- Prowlarr (poll) ─┐
- autobrr ─────────┼─► evaluate ─► hold (delay) ─► download ──────► downloaded ─► import gates ─► manual import ─► verify
- API ─────────────┘   /parse        best wins      qBittorrent /     (category     schedule,        Sonarr/Radarr     file
-                      profile                      SABnzbd           the *arrs     Tracearr,        ManualImport      replaced?
-                      CF score                                       can't see)    import preview   command
-```
+<img alt="Release pipeline" src="docs/release-pipeline.png" />
 
 1. **Evaluate.** improvearr calls the *arr's `/api/v3/parse` to get the matched episodes or movie, the detected quality and the custom format score. It compares those with the existing file and the quality profile the way the *arrs do: quality rank (groups count as equal), cutoff, propers/repacks, `minFormatScore`, `cutoffFormatScore` and `minUpgradeFormatScore`. Then it checks the upgrade limit.
 2. **Hold.** A qualifying release is held until the delay ends. The delay starts with the first qualifying release for the item, and later releases join the same hold. The best one wins: quality rank first, then CF score, then revision. With `repacks_skip_delay`, a proper/repack of the existing file's quality is due straight away instead; it doesn't start or join the hold, and releases already waiting for the item stay queued and are re-checked once it's done. A release that meets `delay_bypass_quality` and/or `delay_bypass_format_score` (both, when both are set) ends the hold at once instead, and the best release in it is grabbed on the next tick.
