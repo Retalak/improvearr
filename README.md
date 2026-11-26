@@ -4,7 +4,12 @@
 
 An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades* and makes them more selective.
 
-improvearr watches new releases from **Prowlarr** and **autobrr**. For each one, it asks Sonarr/Radarr whether the release would be an upgrade under your existing **quality profiles and custom formats**, then adds rules of its own:
+improvearr watches new releases from **Prowlarr** and **autobrr**. For each one, it asks Sonarr/Radarr whether the release would be an upgrade under your existing **quality profiles and custom formats**, then adds rules of its own.
+
+> [!NOTE]
+> **AI-generated code.** Much of improvearr's code was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
+
+## Rules
 
 | Rule | What it does | Default | Example |
 |---|---|---|---|
@@ -29,10 +34,9 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr instance under that instance's own `rules:`. Durations use Go syntax (`90m`, `6h`, `72h`; there is no `d` unit).
 
-> [!NOTE]
-> **AI-generated code.** Much of improvearr's code was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
+## How it works
 
-## How it works (import mode, the default)
+### Import Mode (default, recommended)
 
 improvearr downloads upgrades **itself**, into a download client category Sonarr/Radarr don't watch. When the rules allow, it asks the *arr to import the file with a **manual import**:
 
@@ -64,7 +68,15 @@ Sonarr and Radarr check **Upgrades Allowed** only when *they* grab a release (RS
 
 ### Push mode
 
-Set `mode: push` on an instance to hand releases to the *arr's `/api/v3/release/push` instead, with no download client involved. The *arr then grabs and imports on its own, so the schedule and playback gates apply at push time only. Upgrades Allowed must stay **on**, and you would turn RSS off in the *arr (for example with a Prowlarr sync profile that has RSS disabled) so improvearr is the only route for upgrades.
+To have the *arr handle downloading instead of improvearr, set `mode: push` and `missing: passthrough` on an instance. Releases are sent to the *arr's `/api/v3/release/push`, and the *arr grabs and imports them itself.
+
+Requirements:
+- Keep **Upgrades Allowed** on.
+- Make improvearr the only source of releases in the *arr to avoid upgrades bypassing improvearr
+  - Turn off RSS for every indexer in the *arr. A Prowlarr sync profile with RSS disabled works for this.
+  - Stop other apps, such as autobrr, from pushing releases to the *arr.
+
+**Trade-offs:** Import gates (schedule, Tracearr watch check) are only checked when the release is pushed to the *arr. Once the download finishes, the *arr imports it right away.
 
 ## Setup
 
