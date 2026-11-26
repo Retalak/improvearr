@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Retalak/improvearr/internal/activity"
@@ -14,20 +17,11 @@ import (
 // Only the releases that are due take part: a proper/repack queued with
 // repacks_skip_delay can be due while the rest of its group still waits.
 func (e *Engine) processGroup(ctx context.Context, group string) error {
-	all, err := e.store.Held(ctx, group)
-	if err != nil {
+	held, err := e.dueHeld(ctx, group)
+	if err != nil || len(held) == 0 {
 		return err
 	}
 	now := e.now()
-	var held []store.Candidate
-	for _, c := range all {
-		if !c.HoldUntil.After(now) {
-			held = append(held, c)
-		}
-	}
-	if len(held) == 0 {
-		return nil
-	}
 	inst, ok := e.Instance(held[0].Instance)
 	if !ok {
 		for _, c := range held {
@@ -47,6 +41,13 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 	rules := inst.Config.Rules
 
 	if !missing {
+		// Before max_hold: time spent waiting on the *arr's queue doesn't count.
+		if waiting, err := e.queueWait(ctx, inst, group, held); err != nil || waiting {
+			return err
+		}
+		if held, err = e.dueHeld(ctx, group); err != nil || len(held) == 0 {
+			return err
+		}
 		// In dry run nothing expires: releases are held for as long as it is on.
 		// Releases sharing the group's delay timer expire together; one that
 		// skipped the delay expires on its own deadline.
@@ -93,6 +94,9 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 
 	for i := range held {
 		done, err := e.grab(ctx, inst, &held[i], missing)
+		if errors.Is(err, errQueueWait) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -115,6 +119,10 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 			c.Status, c.Reason = store.StatusFailed, err.Error()
 			e.act.Errorf("%s: re-checking before grab failed: %v", describe(c), err)
 			return false, e.store.Save(ctx, c)
+		}
+		if ev.ok && len(ev.queued) > 0 && !c.Manual {
+			// The *arr started (another) first download for the item meanwhile.
+			return false, e.startQueueWait(ctx, inst, c, ev)
 		}
 		if !ev.ok {
 			c.Status, c.Reason = store.StatusRejected, "no longer an upgrade: "+ev.reason
@@ -147,6 +155,74 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 	e.log.Info("download started", "instance", inst.Config.Name, "title", c.Title, "client", client.Name())
 	e.act.Printf(activity.Active, "%s download started via %s%s", describe(c), client.Name(), manualTag(c))
 	return true, e.supersede(ctx, c)
+}
+
+// errQueueWait stops a group's grab: it now waits on the *arr's own download.
+var errQueueWait = errors.New("waiting on the *arr's queue")
+
+// dueHeld returns a group's held candidates whose delay has elapsed, best first.
+func (e *Engine) dueHeld(ctx context.Context, group string) ([]store.Candidate, error) {
+	all, err := e.store.Held(ctx, group)
+	if err != nil {
+		return nil, err
+	}
+	now := e.now()
+	var held []store.Candidate
+	for _, c := range all {
+		if !c.HoldUntil.After(now) {
+			held = append(held, c)
+		}
+	}
+	return held, nil
+}
+
+// startQueueWait puts c's group on hold until the *arr's queued download for
+// its item(s) lands, and returns errQueueWait.
+func (e *Engine) startQueueWait(ctx context.Context, inst *Instance, c *store.Candidate, ev *evaluation) error {
+	now := e.now()
+	started, err := e.store.StartQueueWait(ctx, c.GroupKey, now)
+	if err != nil {
+		return err
+	}
+	reason := queueWaitReason(inst, ev)
+	if err := e.store.SetGroupReason(ctx, c.GroupKey, reason, now); err != nil {
+		return err
+	}
+	if started {
+		e.act.Printf(activity.Info, "%s %s", describe(c), reason)
+	}
+	return errQueueWait
+}
+
+// queueWait reports whether a group must keep waiting for the *arr's own
+// download of an item that had no file. Once that download is gone from the
+// queue (imported, failed or removed), the wait ends: max_hold resumes where
+// it paused, and the releases are re-checked against whatever file there is.
+func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, held []store.Candidate) (bool, error) {
+	waiting, err := e.store.QueueWaiting(ctx, group)
+	if err != nil || !waiting {
+		return false, err
+	}
+	queue, err := inst.Client.Queued(ctx, held[0].ItemIDs...)
+	if err != nil {
+		return false, fmt.Errorf("checking %s's queue: %w", inst.Config.Name, err)
+	}
+	now := e.now()
+	if len(queue) > 0 {
+		var titles []string
+		for _, q := range queue {
+			if !slices.Contains(titles, q.Title) {
+				titles = append(titles, q.Title)
+			}
+		}
+		return true, e.store.SetGroupReason(ctx, group, queueWaitReason(inst, &evaluation{queued: titles}), now)
+	}
+	if err := e.store.EndQueueWait(ctx, group, now); err != nil {
+		return false, err
+	}
+	e.act.Printf(activity.Info, "%s: %s's download finished; re-checking %d queued release(s)",
+		describe(&held[0]), inst.Config.Name, len(held))
+	return false, nil
 }
 
 // supersede marks the rest of c's group superseded now that c is on its way.
