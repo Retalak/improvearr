@@ -169,13 +169,18 @@ function Services({ title, items }: { title: string; items?: Service[] | null })
   )
 }
 
+// React 18 has no typed `inert` prop; it blocks keyboard focus where pointer-events: none can't.
+const inert = { inert: '' } as object
+
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => (location.hash.slice(1) as Tab) || 'queue')
   const [status, setStatus] = useState<StatusResponse>()
-  // Rows are tagged with the tab they were fetched for, so switching tabs never shows the
-  // previous tab's releases while the new list loads.
+  // Rows are tagged with the tab they were fetched for. While a newly opened tab loads, the
+  // previous tab's list stays up, dimmed and inert, laid out as the tab it came from.
   const [data, setData] = useState<{ tab: Tab; rows: Candidate[] }>()
-  const rows = data?.tab === tab ? data.rows : undefined
+  const rows = data?.rows
+  const rowsTab = data?.tab ?? tab
+  const stale = rowsTab !== tab
   const tabRef = useRef(tab)
   tabRef.current = tab
   const [config, setConfig] = useState<unknown>()
@@ -226,7 +231,7 @@ export default function App() {
   }
 
   // On the Upgraded tab the release has already replaced what was there, so the old file is "Previous".
-  const currentLabel = tab === 'done' ? 'Previous' : 'Current'
+  const currentLabel = rowsTab === 'done' ? 'Previous' : 'Current'
 
   const row = (c: Candidate, pick = false) => (
     <tr key={c.id} className="cand">
@@ -359,9 +364,9 @@ export default function App() {
         ) : !rows ? (
           <p className="empty">Loading…</p>
         ) : rows.length === 0 ? (
-          <p className="empty">Nothing here yet.</p>
+          <p className={stale ? 'empty stale' : 'empty'}>Nothing here yet.</p>
         ) : (
-          <table>
+          <table className={stale ? 'stale' : undefined} aria-busy={stale || undefined} {...(stale && inert)}>
             <thead>
               <tr>
                 <th>Media</th>
@@ -373,7 +378,7 @@ export default function App() {
                 <th />
               </tr>
             </thead>
-            {tab === 'queue' ? (
+            {rowsTab === 'queue' ? (
               groupRows(rows).map((g, i, all) =>
                 g.color ? (
                   <Fragment key={g.key}>
