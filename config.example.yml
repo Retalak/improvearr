@@ -146,6 +146,11 @@ rules:
   # Fail and blocklist downloads that have not finished in this time (0 = never).
   download_timeout: 24h
 
+  # What to do with a torrent that reaches download_timeout: delete (default; remove
+  # and blocklist) | delete_if_empty (only if nothing has downloaded; otherwise keep
+  # waiting) | none (keep waiting). Usenet downloads are always removed.
+  torrent_timeout_action: delete
+
   # Remove torrents from the client after import (default false: keep seeding;
   # the library copy is a hardlink when Sonarr/Radarr's "Use Hardlinks" is on).
   remove_after_import: false
