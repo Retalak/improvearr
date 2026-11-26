@@ -36,7 +36,9 @@ nav button.active { background: var(--accent); color: #fff; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
 footer { margin-top: auto; color: var(--muted); font-size: 12px; }
 main { flex: 1; padding: 20px; overflow-x: auto; }
-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; transition: opacity 0.15s; }
+/* The previous tab's list, shown while the newly opened tab loads. */
+.stale { opacity: 0.45; pointer-events: none; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; }
 td.title { word-break: break-all; max-width: 420px; }
