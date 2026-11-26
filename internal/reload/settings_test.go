@@ -176,45 +176,25 @@ func TestDecodeSettingsEntityFillsSavedSecrets(t *testing.T) {
 	}
 }
 
-func TestSaveSettingsHashesNewPassword(t *testing.T) {
-	h := newHarness(t, strings.Replace(baseConfig, "server: {", "server: {username: admin, password: old, ", 1))
-	snap, m := settingsDoc(t, h)
-	// Saving other settings leaves the saved plain text password alone.
-	m["rules"].(map[string]any)["delay"] = "2h"
-	res, err := save(t, h, m, snap.Version)
-	if err != nil {
+func TestRemoveLegacyLogin(t *testing.T) {
+	yml := "# my config\nserver:\n  listen: \":7979\"   # keep me\n  username: admin\n  password: hunter2\n\ndry_run: true\n"
+	h := newHarness(t, yml)
+	if err := os.WriteFile(h.path+".bak", []byte(yml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(h.path); !strings.Contains(string(raw), "password: old") {
-		t.Fatalf("plain text password changed:\n%s", raw)
+	out, err := RemoveLegacyLogin(h.path)
+	if err != nil || out == nil {
+		t.Fatalf("out %q, err %v", out, err)
 	}
-
-	_, m = settingsDoc(t, h)
-	m["server"].(map[string]any)["password"] = "new password"
-	if _, err := save(t, h, m, res.Version); err != nil {
-		t.Fatal(err)
+	want := "# my config\nserver:\n  listen: \":7979\" # keep me\n\ndry_run: true\n"
+	for _, p := range []string{h.path, h.path + ".bak"} {
+		raw, _ := os.ReadFile(p)
+		if string(raw) != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", filepath.Base(p), raw, want)
+		}
 	}
-	raw, _ := os.ReadFile(h.path)
-	if strings.Contains(string(raw), "new password") || strings.Contains(string(raw), "password: old") ||
-		!strings.Contains(string(raw), "password_hash: $2a$") {
-		t.Fatalf("password not saved as a hash:\n%s", raw)
-	}
-	srv := h.r.Current().Server
-	if srv.Password != "" || !srv.PasswordOK("new password") || srv.PasswordOK("old") {
-		t.Errorf("running config: password %q, hash %q", srv.Password, srv.PasswordHash)
-	}
-
-	// Saving again keeps the same hash (a new one would sign everyone out).
-	snap, m = settingsDoc(t, h)
-	if got := m["server"].(map[string]any)["password_hash"]; got != "<secret:server.password_hash>" {
-		t.Errorf("password_hash in the settings document = %v", got)
-	}
-	m["rules"].(map[string]any)["delay"] = "3h"
-	if _, err := save(t, h, m, snap.Version); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.r.Current().Server.PasswordHash; got != srv.PasswordHash {
-		t.Errorf("hash changed from %q to %q", srv.PasswordHash, got)
+	if out, err := RemoveLegacyLogin(h.path); out != nil || err != nil {
+		t.Errorf("second run: out %q, err %v", out, err)
 	}
 }
 

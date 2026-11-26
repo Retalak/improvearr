@@ -1,17 +1,13 @@
 package config
 
 import (
-	"crypto/subtle"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // Secrets can be kept out of config.yml: every secret field has a *_file
-// twin (api_key_file, password_file, password_hash_file) naming a file that
+// twin (api_key_file, password_file) naming a file that
 // holds the value, such as a Docker or Kubernetes secret
 // (/run/secrets/<name>) or a systemd credential. The file is read when the
 // config is loaded or reloaded, and surrounding whitespace (the trailing
@@ -26,11 +22,7 @@ type secretFile struct {
 }
 
 func (s *Server) secretFiles() []secretFile {
-	return []secretFile{
-		{"api_key", &s.APIKey, s.APIKeyFile},
-		{"password", &s.Password, s.PasswordFile},
-		{"password_hash", &s.PasswordHash, s.PasswordHashFile},
-	}
+	return []secretFile{{"api_key", &s.APIKey, s.APIKeyFile}}
 }
 
 func (a *ArrInstance) secretFiles() []secretFile {
@@ -127,36 +119,4 @@ func loadSecretFiles(cfg *Config) error {
 		}
 	}
 	return nil
-}
-
-// PasswordHashCost is the bcrypt cost HashPassword uses.
-const PasswordHashCost = 12
-
-// HashPassword returns a bcrypt hash of p for server.password_hash.
-func HashPassword(p string) (string, error) {
-	if p == "" {
-		return "", errors.New("the password is empty")
-	}
-	h, err := bcrypt.GenerateFromPassword([]byte(p), PasswordHashCost)
-	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-		return "", errors.New("the password is longer than 72 bytes, the most bcrypt can use")
-	}
-	return string(h), err
-}
-
-// checkPasswordHash reports why h can't be used as server.password_hash.
-func checkPasswordHash(h string) error {
-	if _, err := bcrypt.Cost([]byte(h)); err != nil {
-		return errors.New("server.password_hash is not a bcrypt hash (it starts with $2a$, $2b$ or $2y$); create one with `improvearr hash-password`")
-	}
-	return nil
-}
-
-// PasswordOK reports whether p is the UI password: it matches
-// server.password_hash when one is set, else server.password.
-func (s Server) PasswordOK(p string) bool {
-	if s.PasswordHash != "" {
-		return bcrypt.CompareHashAndPassword([]byte(s.PasswordHash), []byte(p)) == nil
-	}
-	return subtle.ConstantTimeCompare([]byte(p), []byte(s.Password)) == 1
 }

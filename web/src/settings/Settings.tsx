@@ -14,8 +14,9 @@ import {
   TextInput,
   Toggle,
 } from './controls'
-import { delIn, durationMs, getIn, isSecretPlaceholder, pathKey, secretFile, setIn, validate, type Errors, type Obj, type Path } from './doc'
+import { delIn, durationMs, getIn, pathKey, secretFile, setIn, validate, type Errors, type Obj, type Path } from './doc'
 import { countOverrides, RulesEditor } from './Rules'
+import { Login } from './Login'
 import { ConnectionTest, type ProfileSource } from './remote'
 
 type TabId = 'general' | 'security' | 'rules' | 'instances' | 'clients' | 'prowlarr' | 'tracearr'
@@ -381,37 +382,9 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
   const b = (p: Path) => bind(doc, update, errors, p)
   const listen = b(['server', 'listen'])
   const base = b(['server', 'url_base'])
-  const user = b(['server', 'username'])
-  const pass = b(['server', 'password'])
-  const hash = b(['server', 'password_hash'])
-  const passFile = secretFile(doc, ['server', 'password']) || secretFile(doc, ['server', 'password_hash'])
-  // A password typed here is saved as server.password_hash (a bcrypt hash), replacing any saved one.
-  const setPass = (v: string | undefined) =>
-    update((d) => {
-      const out = delIn(d, ['server', 'password_hash'])
-      return v === undefined ? delIn(out, ['server', 'password']) : setIn(out, ['server', 'password'], v)
-    })
-  const passHint = passFile
-    ? undefined
-    : isSecretPlaceholder(hash.value)
-      ? 'Saved as a bcrypt hash.'
-      : isSecretPlaceholder(pass.value)
-        ? <span className="warn-text">Saved in plain text in the config file. Enter it again to save it as a hash instead.</span>
-        : pass.value
-          ? 'It will be saved as a bcrypt hash, not the password itself.'
-          : undefined
-  const noAuth = !user.value
   return (
     <>
-      <Section title="Authentication" description="Basic authentication for the web UI. The API also accepts it, as well as the API key.">
-        <Field label="Username" help="Leave empty to turn authentication off. Recommended whenever the UI is reachable by others. Behind a reverse proxy with its own login, the proxy must still pass the Authorization header through.">
-          <TextInput value={user.value as string} autoComplete="off" placeholder="No authentication" onChange={(v) => user.set(v || undefined)} />
-        </Field>
-        <Field label="Password" hint={passHint}>
-          <SecretInput value={pass.value ?? hash.value} file={passFile} onChange={setPass} />
-        </Field>
-        {noAuth && <div className="note warn">The web UI has no authentication. Anyone who can reach it can change these settings.</div>}
-      </Section>
+      <Login />
       <ApiKey snap={snap} />
       <Section title="Server">
         <Field label="Listen address" restart help='Address and port improvearr listens on, e.g. ":7979" for every interface or "127.0.0.1:7979" for this machine only.'>

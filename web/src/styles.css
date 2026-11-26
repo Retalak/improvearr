@@ -387,3 +387,5 @@ input[type=time].input { width: auto; }
 .profile-source .chip { padding: 2px 9px; }
 .profile-source .chip:hover { color: var(--text); border-color: var(--accent); }
 .tag-chip.flagged { background: rgba(255,165,0,.18); color: var(--warn); }
+.panel label.check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; font-size: 13px; line-height: 1.4; cursor: pointer; }
+.panel label.check input { margin-top: 2px; }
