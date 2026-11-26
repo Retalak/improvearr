@@ -464,3 +464,27 @@ func (c *Client) ItemExists(ctx context.Context, id int) (bool, error) {
 func (c *Client) Ping(ctx context.Context) error {
 	return c.do(ctx, http.MethodGet, "/api/v3/system/status", nil, nil, nil)
 }
+
+// SystemStatus is the part of /api/v3/system/status improvearr reports.
+type SystemStatus struct {
+	AppName string `json:"appName"`
+	Version string `json:"version"`
+}
+
+// Status returns the *arr's name and version.
+func (c *Client) Status(ctx context.Context) (*SystemStatus, error) {
+	var s SystemStatus
+	if err := c.do(ctx, http.MethodGet, "/api/v3/system/status", nil, nil, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// QualityProfiles lists the *arr's quality profiles (uncached).
+func (c *Client) QualityProfiles(ctx context.Context) ([]QualityProfile, error) {
+	var ps []QualityProfile
+	if err := c.do(ctx, http.MethodGet, "/api/v3/qualityprofile", nil, nil, &ps); err != nil {
+		return nil, err
+	}
+	return ps, nil
+}

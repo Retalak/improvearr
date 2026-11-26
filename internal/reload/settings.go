@@ -182,3 +182,31 @@ func (r *Reloader) RegenerateAPIKey(ctx context.Context) (string, error) {
 	r.Activity.Printf(activity.Info, "API key regenerated from the web UI; update autobrr and other webhooks to use the new key")
 	return k, nil
 }
+
+// DecodeSettingsEntity decodes one entry of the Settings page's document (an
+// instance, download client, Prowlarr or Tracearr, as JSON) into out, a
+// pointer to its config type. Secret placeholders in it are replaced with the
+// secrets saved in config.yml, so an entry can be tested before it is saved.
+func (r *Reloader) DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error {
+	r.mu.Lock()
+	raw, err := os.ReadFile(r.Path)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	old, err := settings.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", r.Path, err)
+	}
+	n, err := settings.FromJSON(doc)
+	if err != nil {
+		return settings.Invalid(fmt.Errorf("not valid JSON: %w", err))
+	}
+	if err := settings.Unmask(n, old); err != nil {
+		return err
+	}
+	if err := n.Decode(out); err != nil {
+		return settings.Invalid(err)
+	}
+	return nil
+}

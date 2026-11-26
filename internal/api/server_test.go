@@ -286,6 +286,15 @@ func (f fakeSettings) SaveSettings(_ context.Context, doc []byte, ver string) (*
 }
 func (f fakeSettings) RegenerateAPIKey(context.Context) (string, error) { return "", f.saveErr }
 
+// DecodeSettingsEntity decodes without secrets: placeholders stay as they are.
+func (f fakeSettings) DecodeSettingsEntity(_ context.Context, doc []byte, out any) error {
+	n, err := settings.FromJSON(doc)
+	if err != nil {
+		return err
+	}
+	return n.Decode(out)
+}
+
 func TestPutSettingsStatus(t *testing.T) {
 	for _, c := range []struct {
 		err  error

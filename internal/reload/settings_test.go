@@ -158,3 +158,19 @@ func TestRegenerateAPIKeyRefusesConfiguredKey(t *testing.T) {
 		t.Fatalf("err = %v, want an InvalidError", err)
 	}
 }
+
+func TestDecodeSettingsEntityFillsSavedSecrets(t *testing.T) {
+	h := newHarness(t, baseConfig)
+	var ic config.ArrInstance
+	doc := `{"name":"tv2","url":"http://other","api_key":"<secret:radarr.0.api_key>"}`
+	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(doc), &ic); err != nil {
+		t.Fatal(err)
+	}
+	if ic.Name != "tv2" || ic.URL != "http://other" || ic.APIKey != "k" {
+		t.Errorf("decoded %+v", ic)
+	}
+	bad := `{"api_key":"<secret:prowlarr.api_key>"}` // nothing saved there
+	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(bad), &ic); err == nil {
+		t.Error("an unresolvable placeholder decoded")
+	}
+}
