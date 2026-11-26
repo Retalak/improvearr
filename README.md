@@ -23,6 +23,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 | `playback.scope` | What counts as "being watched": `item` (that episode/movie), `series` (any episode of the show) or `any` (anything at all). | `item` | `series` |
 | `min_format_score_gain` | Require custom-format-only upgrades to gain at least this many points more than the profile's own minimum increment. | `0` | `100` |
 | `download_timeout` | Fail and blocklist downloads that haven't finished in this time. `0` = never. | `24h` | `12h` |
+| `torrent_timeout_action` | What to do with a torrent that reaches `download_timeout`: `delete` (remove and blocklist it), `delete_if_empty` (only when nothing has been downloaded yet; otherwise keep waiting for it to finish) or `none` (keep waiting). Usenet downloads are always removed. | `delete` | `delete_if_empty` |
 | `remove_after_import` | Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed. | `false` | `true` |
 | `missing` | What to do with releases for items that have no file yet: `ignore` (leave them to the *arr's own RSS) or `passthrough` (push them straight to the *arr). With `ignore`, if the *arr is already downloading a first file, releases are judged against that download instead: better ones are held until it has been imported, then re-checked against the new file. | `ignore` | `passthrough` |
 
@@ -49,7 +50,7 @@ improvearr downloads upgrades **itself**, into a download client category Sonarr
 4. **Import gates.** Once the download finishes, improvearr waits until the schedule allows an import and Tracearr shows nobody watching. If Tracearr can't be reached, improvearr does not import.
 5. **Validate.** improvearr asks the *arr for a manual-import preview of the download (`GET /api/v3/manualimport`). That runs the *arr's own import checks (sample, unpacking, not an upgrade, …) and reports the real file's quality and custom format score. improvearr checks the upgrade rules again against the current file. Files that fail are skipped, and temporary problems (e.g. still unpacking) are retried.
 6. **Import and verify.** improvearr runs a `ManualImport` command, using the release title as the folder name so the scene name and custom formats are recorded correctly. Then it checks that the episode/movie file was actually replaced. Upgrade counts go up only when a file is replaced.
-7. **Clean up.** Usenet jobs are removed after import. Torrents keep seeding: `auto` import mode copies them, and the *arr hardlinks when *Use Hardlinks instead of Copy* is on. Set `remove_after_import` to drop them instead. Failed or stalled downloads (`download_timeout`) are removed and blocklisted.
+7. **Clean up.** Usenet jobs are removed after import. Torrents keep seeding: `auto` import mode copies them, and the *arr hardlinks when *Use Hardlinks instead of Copy* is on. Set `remove_after_import` to drop them instead. Failed or stalled downloads (`download_timeout`) are removed and blocklisted; `torrent_timeout_action` can keep timed-out torrents instead.
 
 ### Why this lets you turn "Upgrades Allowed" off
 

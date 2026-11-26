@@ -1178,3 +1178,51 @@ func TestForceSkipsQueueWait(t *testing.T) {
 		t.Fatalf("a forced release should be pushed despite the queue, got %s (%s)", got.Status, got.Reason)
 	}
 }
+
+func TestTorrentTimeoutAction(t *testing.T) {
+	for _, tc := range []struct {
+		action   string
+		progress float64
+		failed   bool
+	}{
+		{"", 0.5, true},
+		{config.TimeoutDelete, 0.5, true},
+		{config.TimeoutDeleteIfEmpty, 0, true},
+		{config.TimeoutDeleteIfEmpty, 0.5, false},
+		{config.TimeoutNone, 0, false},
+	} {
+		t.Run(tc.action+"/"+fmt.Sprint(tc.progress), func(t *testing.T) {
+			ctx := context.Background()
+			h := setup(t, "import", config.Rules{
+				DownloadTimeout:      config.Duration(time.Hour),
+				TorrentTimeoutAction: tc.action,
+			}, nil)
+			c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+			h.e.Tick(ctx)
+			got := h.get(t, c.ID)
+			if got.Status != store.StatusDownloading {
+				t.Fatalf("expected downloading, got %s (%s)", got.Status, got.Reason)
+			}
+			h.client.mu.Lock()
+			h.client.items[got.DownloadID].Progress = tc.progress
+			h.client.mu.Unlock()
+			*h.now = h.now.Add(2 * time.Hour)
+			h.e.Tick(ctx)
+			got = h.get(t, c.ID)
+			if tc.failed {
+				if got.Status != store.StatusFailed || len(h.client.removed) != 1 {
+					t.Fatalf("expected failed and removed, got %s (%s), removed %v", got.Status, got.Reason, h.client.removed)
+				}
+				return
+			}
+			if got.Status != store.StatusDownloading || len(h.client.removed) != 0 {
+				t.Fatalf("expected still downloading, got %s (%s), removed %v", got.Status, got.Reason, h.client.removed)
+			}
+			h.client.finishAll()
+			h.e.Tick(ctx)
+			if got := h.get(t, c.ID); got.Status != store.StatusImported {
+				t.Fatalf("kept torrent should still import once finished, got %s (%s)", got.Status, got.Reason)
+			}
+		})
+	}
+}
