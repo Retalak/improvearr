@@ -230,20 +230,29 @@ export function DurationInput({
 }
 
 // SecretInput edits an API key or password. A saved secret comes as a
-// placeholder: the box shows it as saved, and typing replaces it.
+// placeholder: the box shows it as saved, and typing replaces it. A secret
+// read from a file (the field's *_file setting) can only be changed there.
 export function SecretInput({
   value,
   onChange,
   placeholder,
   invalid,
+  file,
 }: {
   value: unknown
   onChange: (v: string | undefined) => void
   placeholder?: string
   invalid?: boolean
+  file?: unknown
 }) {
   const saved = isSecretPlaceholder(value)
   const [show, setShow] = useState(false)
+  if (typeof file === 'string' && file.trim() !== '')
+    return (
+      <div className="secret">
+        <input className="input mono" readOnly value={`Read from ${file}`} title="Set by a *_file setting in the config file: change the secret in that file" />
+      </div>
+    )
   return (
     <div className="secret">
       <input

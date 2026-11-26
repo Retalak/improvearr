@@ -135,7 +135,7 @@ export interface SettingsSnapshot {
   path: string
   config: ConfigDoc
   restart: string[]
-  apiKey: { source: 'config' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
+  apiKey: { source: 'config' | 'file' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
 }
 
 // What a connection test or profile list is for: an instance, download client, Prowlarr or Tracearr.

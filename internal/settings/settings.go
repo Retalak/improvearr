@@ -319,6 +319,7 @@ var clockTime = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 var secretPaths = [][]string{
 	{"server", "api_key"},
 	{"server", "password"},
+	{"server", "password_hash"},
 	{"sonarr", "*", "api_key"},
 	{"radarr", "*", "api_key"},
 	{"download_clients", "*", "password"},
@@ -414,6 +415,42 @@ func Unmask(doc, old *yaml.Node) error {
 		n.Value, n.Tag, n.Style = src.Value, "!!str", src.Style
 		return nil
 	})
+}
+
+// HashNewPassword stores a UI password entered on the Settings page as a
+// hash: a new server.password in doc (one typed in, not the placeholder of
+// the saved one) is replaced with server.password_hash, made by hash. A
+// password already saved in plain text is left as it is, so saving other
+// settings doesn't change it (or sign everyone out).
+func HashNewPassword(doc *yaml.Node, hash func(string) (string, error)) error {
+	srv := resolve(lookup(doc, []string{"server"}))
+	if srv == nil || srv.Kind != yaml.MappingNode {
+		return nil
+	}
+	var pass *yaml.Node
+	for i := 0; i+1 < len(srv.Content); i += 2 {
+		if resolve(srv.Content[i]).Value == "password" {
+			pass = resolve(srv.Content[i+1])
+		}
+	}
+	if pass == nil || pass.Kind != yaml.ScalarNode || pass.ShortTag() == "!!null" || pass.Value == "" ||
+		(strings.HasPrefix(pass.Value, placeholderPrefix) && strings.HasSuffix(pass.Value, placeholderSuffix)) {
+		return nil
+	}
+	h, err := hash(pass.Value)
+	if err != nil {
+		return Invalid(fmt.Errorf("server.password: %w", err))
+	}
+	out := srv.Content[:0]
+	for i := 0; i+1 < len(srv.Content); i += 2 {
+		switch resolve(srv.Content[i]).Value {
+		case "password", "password_hash":
+			continue
+		}
+		out = append(out, srv.Content[i], srv.Content[i+1])
+	}
+	srv.Content = append(out, strNode("password_hash"), strNode(h))
+	return nil
 }
 
 func lookup(n *yaml.Node, path []string) *yaml.Node {

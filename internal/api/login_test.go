@@ -181,3 +181,45 @@ func TestUIAcceptsUnpromptedBasicAuth(t *testing.T) {
 		t.Errorf("GET / with basic auth = %d", rec.Code)
 	}
 }
+
+func TestLoginWithPasswordHash(t *testing.T) {
+	s, h := newLoginServer(t, "")
+	hash, err := config.HashPassword("hashed secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := *s.cfg.Load()
+	cfg.Server.Password, cfg.Server.PasswordHash = "", hash
+	s.SetConfig(&cfg)
+	if rec := postLogin(h, "/login", "admin", "secret", "/"); rec.Code != 401 {
+		t.Errorf("login with the old password = %d, want 401", rec.Code)
+	}
+	c := sessionFrom(t, postLogin(h, "/login", "admin", "hashed secret", "/"))
+	if rec := getWith(h, "/", c); rec.Code != 200 {
+		t.Errorf("UI with session = %d", rec.Code)
+	}
+	for range 2 { // the second request is answered from the cache of verified passwords
+		req := httptest.NewRequest("GET", "/api/status", nil)
+		req.SetBasicAuth("admin", "hashed secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == 401 {
+			t.Errorf("API with basic auth = %d", rec.Code)
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/status", nil)
+	req.SetBasicAuth("admin", "wrong")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Errorf("API with a wrong password = %d, want 401", rec.Code)
+	}
+
+	// A new hash (a changed password) ends the session.
+	other, _ := config.HashPassword("hashed secret")
+	cfg.Server.PasswordHash = other
+	s.SetConfig(&cfg)
+	if rec := getWith(h, "/", c); rec.Code != 401 {
+		t.Errorf("session after the hash changed = %d, want 401", rec.Code)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +173,91 @@ func TestDecodeSettingsEntityFillsSavedSecrets(t *testing.T) {
 	bad := `{"api_key":"<secret:prowlarr.api_key>"}` // nothing saved there
 	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(bad), &ic); err == nil {
 		t.Error("an unresolvable placeholder decoded")
+	}
+}
+
+func TestSaveSettingsHashesNewPassword(t *testing.T) {
+	h := newHarness(t, strings.Replace(baseConfig, "server: {", "server: {username: admin, password: old, ", 1))
+	snap, m := settingsDoc(t, h)
+	// Saving other settings leaves the saved plain text password alone.
+	m["rules"].(map[string]any)["delay"] = "2h"
+	res, err := save(t, h, m, snap.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(h.path); !strings.Contains(string(raw), "password: old") {
+		t.Fatalf("plain text password changed:\n%s", raw)
+	}
+
+	_, m = settingsDoc(t, h)
+	m["server"].(map[string]any)["password"] = "new password"
+	if _, err := save(t, h, m, res.Version); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(h.path)
+	if strings.Contains(string(raw), "new password") || strings.Contains(string(raw), "password: old") ||
+		!strings.Contains(string(raw), "password_hash: $2a$") {
+		t.Fatalf("password not saved as a hash:\n%s", raw)
+	}
+	srv := h.r.Current().Server
+	if srv.Password != "" || !srv.PasswordOK("new password") || srv.PasswordOK("old") {
+		t.Errorf("running config: password %q, hash %q", srv.Password, srv.PasswordHash)
+	}
+
+	// Saving again keeps the same hash (a new one would sign everyone out).
+	snap, m = settingsDoc(t, h)
+	if got := m["server"].(map[string]any)["password_hash"]; got != "<secret:server.password_hash>" {
+		t.Errorf("password_hash in the settings document = %v", got)
+	}
+	m["rules"].(map[string]any)["delay"] = "3h"
+	if _, err := save(t, h, m, snap.Version); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.r.Current().Server.PasswordHash; got != srv.PasswordHash {
+		t.Errorf("hash changed from %q to %q", srv.PasswordHash, got)
+	}
+}
+
+func TestSettingsKeepSecretFiles(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "sonarr_key")
+	if err := os.WriteFile(keyFile, []byte("from-file\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	yml := strings.Replace(baseConfig, "{name: tv, url: http://sonarr, api_key: k}", "{name: tv, url: http://sonarr, api_key_file: "+keyFile+"}", 1)
+	h := newHarness(t, yml)
+	if in, _ := h.eng.Instance("tv"); in.Config.APIKey != "from-file" {
+		t.Fatalf("api key = %q", in.Config.APIKey)
+	}
+	snap, m := settingsDoc(t, h)
+	tv := m["sonarr"].([]any)[0].(map[string]any)
+	if tv["api_key_file"] != keyFile || tv["api_key"] != nil {
+		t.Errorf("sonarr entry in the settings document: %v", tv)
+	}
+	m["rules"].(map[string]any)["delay"] = "2h"
+	if _, err := save(t, h, m, snap.Version); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(h.path); strings.Contains(string(raw), "from-file") || !strings.Contains(string(raw), "api_key_file: "+keyFile) {
+		t.Errorf("config after save:\n%s", raw)
+	}
+
+	// A connection test reads the key from the file too.
+	var ic config.ArrInstance
+	b, _ := json.Marshal(tv)
+	if err := h.r.DecodeSettingsEntity(context.Background(), b, &ic); err != nil || ic.APIKey != "from-file" {
+		t.Errorf("decoded key %q, err %v", ic.APIKey, err)
+	}
+}
+
+func TestRegenerateAPIKeyRefusesKeyFromFile(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("0123456789abcdef0123456789abcdef"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, strings.Replace(baseConfig, "api_key: key1-0123456789abcdefghijklmnopqrs", "api_key_file: "+keyFile, 1))
+	_, err := h.r.RegenerateAPIKey(context.Background())
+	var invalid *settings.InvalidError
+	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), keyFile) {
+		t.Errorf("err = %v", err)
 	}
 }

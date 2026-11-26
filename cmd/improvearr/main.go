@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +24,13 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
+		if err := hashPassword(os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "improvearr hash-password:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	cfgPath := flag.String("config", envOr("IMPROVEARR_CONFIG", "config.yml"), "path to config file")
 	watch := flag.Duration("config-watch", durationEnvOr("IMPROVEARR_CONFIG_WATCH", 5*time.Second),
 		"how often to check the config file for changes (0 = only reload on SIGHUP)")
@@ -114,6 +122,9 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	}()
 	if cfg.Server.Username == "" {
 		log.Warn("web UI has no authentication; set server.username/password if it is reachable by others")
+	} else if cfg.Server.Password != "" && cfg.Server.PasswordFile == "" {
+		log.Warn("server.password is stored in plain text in the config file; replace it with server.password_hash " +
+			"(run `improvearr hash-password`), or enter the password again in Settings → Security, which saves it hashed")
 	}
 	log.Info("improvearr started", "listen", cfg.Server.Listen, "url_base", cfg.Server.URLBase, "version", version,
 		"sonarr", len(cfg.Sonarr), "radarr", len(cfg.Radarr), "download_clients", len(set.Clients),
