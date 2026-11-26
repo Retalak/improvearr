@@ -26,6 +26,14 @@ type ProwlarrRunner struct {
 	cur    *config.Prowlarr
 	cancel context.CancelFunc
 	done   chan struct{}
+	poller *sources.Prowlarr
+}
+
+// Poller returns the running poller, or nil when Prowlarr is not configured.
+func (p *ProwlarrRunner) Poller() *sources.Prowlarr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.poller
 }
 
 // NewProwlarrRunner creates a runner. Pollers it starts stop when ctx ends.
@@ -46,6 +54,7 @@ func (p *ProwlarrRunner) Apply(cfg *config.Prowlarr) {
 		<-p.done
 		p.cancel, p.done = nil, nil
 	}
+	p.poller = nil
 	p.cur = nil
 	if cfg == nil {
 		return
@@ -56,6 +65,7 @@ func (p *ProwlarrRunner) Apply(cfg *config.Prowlarr) {
 	done := make(chan struct{})
 	p.cancel, p.done = cancel, done
 	poller := sources.NewProwlarr(c, p.eng, p.state, p.log, p.act)
+	p.poller = poller
 	go func() {
 		defer close(done)
 		poller.Run(ctx)

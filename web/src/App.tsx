@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { api, type Candidate, type Service, type Status, type StatusResponse } from './api'
+import { api, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
 import Logs from './Logs'
 
 type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'config'
@@ -150,13 +150,40 @@ const Spacer = () => (
   </tbody>
 )
 
+// A duration as "5m", "2h 5m" or "3d 4h"; under a minute is "<1m".
+function fmtSpan(ms: number) {
+  const m = Math.floor(ms / 60000)
+  if (m < 1) return '<1m'
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ${m % 60}m`
+  return `${Math.floor(h / 24)}d ${h % 24}h`
+}
+
+// Prowlarr's tooltip, e.g. "Last sync: 50m ago - 569 releases, 569 new, 11 queued\nNext sync: 5m".
+function syncTooltip(s: SyncStatus) {
+  const now = Date.now()
+  const since = (t: string) => fmtSpan(now - new Date(t).getTime())
+  if (s.running) return `Sync in progress${s.last ? ` (started ${since(s.last)} ago)` : ''}`
+  let last = 'never'
+  if (s.last) {
+    last = `${since(s.last)} ago`
+    const r = s.result
+    if (r?.error) last += ` - failed: ${r.error}`
+    else if (r) last += ` - ${r.releases} releases, ${r.new} new, ${r.queued} queued`
+  }
+  const left = s.next ? new Date(s.next).getTime() - now : NaN
+  const next = isNaN(left) ? '—' : left > 0 ? fmtSpan(left) : 'now'
+  return `Last sync: ${last}\nNext sync: ${next}`
+}
+
 function Services({ title, items }: { title: string; items?: Service[] | null }) {
   if (!items?.length) return null
   return (
     <div className="instances">
       <h2>{title}</h2>
       {items.map((i) => (
-        <div key={i.name} title={i.error ?? 'connected'}>
+        <div key={i.name} title={i.error ?? (i.sync ? syncTooltip(i.sync) : 'connected')}>
           <span className={`dot ${i.ok ? 'ok' : 'bad'}`} /> {i.name}{' '}
           <small>
             {i.kind}
