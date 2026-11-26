@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -181,8 +183,42 @@ func credentialsOK(srv config.Server, u, p string) bool {
 		return false
 	}
 	uOK := subtle.ConstantTimeCompare([]byte(u), []byte(srv.Username)) == 1
-	pOK := subtle.ConstantTimeCompare([]byte(p), []byte(srv.Password)) == 1
+	pOK := passwordOK(srv, p) // checked even for a wrong username, so the time taken doesn't tell
 	return uOK && pOK
+}
+
+// verified remembers passwords that recently matched a password hash, so a
+// reverse proxy that sends basic auth with every request doesn't cost a
+// bcrypt comparison (tens to hundreds of milliseconds) each time. Wrong
+// passwords are never remembered: each guess pays the full cost.
+var verified = struct {
+	sync.Mutex
+	ok map[[32]byte]bool
+}{ok: map[[32]byte]bool{}}
+
+const maxVerified = 64
+
+func passwordOK(srv config.Server, p string) bool {
+	if srv.PasswordHash == "" {
+		return srv.PasswordOK(p)
+	}
+	k := sha256.Sum256([]byte(srv.PasswordHash + "\x00" + p))
+	verified.Lock()
+	ok := verified.ok[k]
+	verified.Unlock()
+	if ok {
+		return true
+	}
+	if !srv.PasswordOK(p) {
+		return false
+	}
+	verified.Lock()
+	if len(verified.ok) >= maxVerified {
+		clear(verified.ok)
+	}
+	verified.ok[k] = true
+	verified.Unlock()
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

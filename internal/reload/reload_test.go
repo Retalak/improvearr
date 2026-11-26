@@ -312,3 +312,25 @@ func TestChangesIgnoresRulesNodePositions(t *testing.T) {
 		t.Fatalf("Changes = %v, want none", c)
 	}
 }
+
+func TestWatchReloadsChangedSecretFile(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "sonarr_key")
+	if err := os.WriteFile(keyFile, []byte("old-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, strings.Replace(baseConfig, "{name: tv, url: http://sonarr, api_key: k}", "{name: tv, url: http://sonarr, api_key_file: "+keyFile+"}", 1))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.r.Watch(ctx, 10*time.Millisecond)
+	if err := os.WriteFile(keyFile, []byte("new-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if in, _ := h.eng.Instance("tv"); in.Config.APIKey == "new-key" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("watcher did not pick up the changed secret file")
+}

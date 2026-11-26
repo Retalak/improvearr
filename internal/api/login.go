@@ -26,10 +26,11 @@ const (
 )
 
 // sessionKey is the key session cookies are signed with. It covers the
-// username, password and API key, so changing any of them signs everyone out.
+// username, password (or its hash) and API key, so changing any of them
+// signs everyone out.
 func sessionKey(srv config.Server) []byte {
 	h := sha256.New()
-	for _, s := range []string{"improvearr session", srv.Username, srv.Password, srv.APIKey} {
+	for _, s := range []string{"improvearr session", srv.Username, srv.Password, srv.PasswordHash, srv.APIKey} {
 		h.Write([]byte(s))
 		h.Write([]byte{0})
 	}

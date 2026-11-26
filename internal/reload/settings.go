@@ -79,6 +79,9 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 	if err != nil {
 		return nil, settings.Invalid(fmt.Errorf("the settings are not valid JSON: %w", err))
 	}
+	if err := settings.HashNewPassword(updated, config.HashPassword); err != nil {
+		return nil, err
+	}
 	if err := settings.Unmask(updated, old); err != nil {
 		return nil, err
 	}
@@ -93,7 +96,7 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 			writeErr = fmt.Errorf("saving %s: %w", r.Path, err)
 			return writeErr
 		}
-		r.hash = sha256.Sum256(out) // the watcher must not reload what was just applied
+		r.hash = fingerprint(out, secretFilesOf(r.cur)) // the watcher must not reload what was just applied
 		return nil
 	}
 	changes, restart, err := r.applyLocked(ctx, out, write)
@@ -105,6 +108,7 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 		r.Log.Warn("settings not saved", "err", err)
 		return nil, err
 	}
+	r.hash = fingerprint(out, secretFilesOf(r.cur)) // with the secret files of the new config
 	r.Log.Info("settings saved from the web UI", "path", r.Path)
 	if len(changes) == 0 {
 		r.Activity.Printf(activity.Info, "settings saved from the web UI (no changes to apply)")
@@ -160,6 +164,8 @@ func (r *Reloader) RegenerateAPIKey(ctx context.Context) (string, error) {
 	case config.APIKeyFromDatabase:
 	case config.APIKeyFromConfig:
 		return "", settings.Invalid(errors.New("the API key is set by server.api_key in the config file; change it there"))
+	case config.APIKeyFromFile:
+		return "", settings.Invalid(fmt.Errorf("the API key is read from %s (server.api_key_file); change it there", r.cur.Server.APIKeyFile))
 	case config.APIKeyFromEnv:
 		return "", settings.Invalid(errors.New("the API key is set by the IMPROVEARR_API_KEY environment variable; change it there"))
 	default:
@@ -206,6 +212,9 @@ func (r *Reloader) DecodeSettingsEntity(ctx context.Context, doc []byte, out any
 		return err
 	}
 	if err := n.Decode(out); err != nil {
+		return settings.Invalid(err)
+	}
+	if err := config.ReadSecretFiles(out); err != nil {
 		return settings.Invalid(err)
 	}
 	return nil

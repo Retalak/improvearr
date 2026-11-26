@@ -1,7 +1,6 @@
 package reload
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -46,7 +45,35 @@ type Reloader struct {
 
 	mu   sync.Mutex
 	cur  *config.Config
-	hash [32]byte // of the file content last loaded or tried
+	hash [32]byte // fingerprint of the file content (and secret files) last loaded or tried
+}
+
+// fingerprint identifies a config file's content together with the content
+// of the secret files it names, so that replacing a secret file (a rotated
+// Docker or Kubernetes secret) reloads the config like editing it does.
+func fingerprint(raw []byte, secretFiles []string) [32]byte {
+	h := sha256.New()
+	h.Write(raw)
+	for _, p := range secretFiles {
+		h.Write([]byte{0})
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+		if b, err := os.ReadFile(p); err == nil {
+			h.Write(b)
+		} else {
+			h.Write([]byte{1}) // unreadable: reload once it can be read
+		}
+	}
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
+
+func secretFilesOf(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	return cfg.SecretFiles
 }
 
 // Start records the config the app started with. raw is the file content it
@@ -54,7 +81,7 @@ type Reloader struct {
 func (r *Reloader) Start(cfg *config.Config, raw []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.cur, r.hash = cfg, sha256.Sum256(raw)
+	r.cur, r.hash = cfg, fingerprint(raw, cfg.SecretFiles)
 }
 
 // Current returns the config in use.
@@ -78,8 +105,9 @@ func (r *Reloader) Reload(ctx context.Context) error {
 func (r *Reloader) apply(ctx context.Context, raw []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.hash = sha256.Sum256(raw)
 	_, _, err := r.applyLocked(ctx, raw, nil)
+	// Secret files of the config now in use (the old one if this one failed).
+	r.hash = fingerprint(raw, secretFilesOf(r.cur))
 	switch {
 	case errors.Is(err, ErrUnchanged):
 		r.Log.Info("config file changed; no settings changed")
@@ -211,11 +239,12 @@ func LogGeneratedAPIKey(log *slog.Logger) {
 // changes. A change is applied once the file has read the same on two checks
 // in a row, so a save that takes more than one write is not loaded half done.
 // A file that cannot be read (for example while an editor replaces it) is
-// skipped until it can. Watch returns when ctx ends.
+// skipped until it can. The secret files the config names (*_file settings)
+// are watched too. Watch returns when ctx ends.
 func (r *Reloader) Watch(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	var pending []byte
+	var pending *[32]byte
 	for {
 		select {
 		case <-ctx.Done():
@@ -226,7 +255,10 @@ func (r *Reloader) Watch(ctx context.Context, interval time.Duration) {
 		if err != nil {
 			continue
 		}
-		h := sha256.Sum256(raw)
+		r.mu.Lock()
+		files := secretFilesOf(r.cur)
+		r.mu.Unlock()
+		h := fingerprint(raw, files)
 		r.mu.Lock()
 		same := h == r.hash
 		r.mu.Unlock()
@@ -234,8 +266,8 @@ func (r *Reloader) Watch(ctx context.Context, interval time.Duration) {
 			pending = nil
 			continue
 		}
-		if pending == nil || !bytes.Equal(pending, raw) {
-			pending = raw // changed since the last check: wait for it to settle
+		if pending == nil || *pending != h {
+			pending = &h // changed since the last check: wait for it to settle
 			continue
 		}
 		pending = nil
