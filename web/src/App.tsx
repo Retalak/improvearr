@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
 import Logs from './Logs'
+import { Tooltip } from './Tooltip'
 import Settings from './settings/Settings'
 
 type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'settings'
@@ -194,14 +195,18 @@ function Services({ title, items }: { title: string; items?: Service[] | null })
     <div className="instances">
       <h2>{title}</h2>
       {items.map((i) => (
-        <div key={i.name} title={i.error ?? (i.sync ? syncTooltip(i.sync) : 'connected')}>
+        <Tooltip
+          key={i.name}
+          className="service"
+          tip={<span className="service-tip">{i.error ?? (i.sync ? syncTooltip(i.sync) : 'connected')}</span>}
+        >
           <span className={`dot ${i.ok ? 'ok' : 'bad'}`} /> {i.name}{' '}
           <small>
             {i.kind}
             {i.mode ? ` · ${i.mode}` : ''}
           </small>
           {i.dryRun && <span className="tag">dry run</span>}
-        </div>
+        </Tooltip>
       ))}
     </div>
   )
