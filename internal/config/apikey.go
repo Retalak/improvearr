@@ -15,6 +15,13 @@ const MinAPIKeyLength = 32
 // StoredAPIKeyName is the store key under which a generated API key is saved.
 const StoredAPIKeyName = "api_key"
 
+// Where the server API key in use came from (Server.APIKeySource).
+const (
+	APIKeyFromConfig   = "config"
+	APIKeyFromEnv      = "env"
+	APIKeyFromDatabase = "database"
+)
+
 // exampleAPIKey is the placeholder in config.example.yml. It is public, so it
 // is never accepted as a key.
 const exampleAPIKey = "change-me-to-a-long-random-string"
@@ -68,5 +75,20 @@ func ResolveAPIKey(ctx context.Context, cfg *Config, ks KeyStore) (generated boo
 	}
 	cfg.Server.APIKey = k
 	cfg.Server.APIKeyStored = true
+	cfg.Server.APIKeySource = APIKeyFromDatabase
 	return generated, nil
+}
+
+// RegenerateAPIKey generates a new key and saves it in ks, replacing the
+// saved one. It is only for keys from the database: one set in the config or
+// IMPROVEARR_API_KEY would still take precedence over it.
+func RegenerateAPIKey(ctx context.Context, ks KeyStore) (string, error) {
+	k, err := GenerateAPIKey()
+	if err != nil {
+		return "", err
+	}
+	if err := ks.SetString(ctx, StoredAPIKeyName, k); err != nil {
+		return "", fmt.Errorf("saving the new API key: %w", err)
+	}
+	return k, nil
 }

@@ -82,6 +82,7 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	reloader := &reload.Reloader{Path: cfgPath, Log: log, Activity: act, Store: st, Engine: eng,
 		API: apiSrv, Builder: builder, Prowlarr: prowlarr}
 	reloader.Start(cfg, raw)
+	apiSrv.SetSettings(reloader)
 	if watch > 0 {
 		go reloader.Watch(ctx, watch)
 	}

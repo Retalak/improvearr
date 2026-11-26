@@ -79,7 +79,7 @@ func (r *Reloader) apply(ctx context.Context, raw []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hash = sha256.Sum256(raw)
-	err := r.applyLocked(ctx, raw)
+	_, _, err := r.applyLocked(ctx, raw, nil)
 	switch {
 	case errors.Is(err, ErrUnchanged):
 		r.Log.Info("config file changed; no settings changed")
@@ -90,42 +90,54 @@ func (r *Reloader) apply(ctx context.Context, raw []byte) error {
 	return err
 }
 
-func (r *Reloader) applyLocked(ctx context.Context, raw []byte) error {
+// applyLocked parses raw and applies it, returning what changed and the
+// settings that need a restart. When commit is set, it runs once raw has
+// passed every check and before anything is applied: an error from it
+// leaves the running settings as they are.
+func (r *Reloader) applyLocked(ctx context.Context, raw []byte, commit func() error) (changes, restart []string, err error) {
 	old := r.cur
 	cfg, err := config.Parse(raw, r.Path)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := r.resolveAPIKey(ctx, old, cfg); err != nil {
-		return err
+		return nil, nil, err
 	}
-	restart := restartRequired(old, cfg)
-	for _, msg := range restart {
-		r.Log.Warn("config setting needs a restart", "change", msg)
-		r.Activity.Printf(activity.Info, "warning: %s; restart improvearr to apply it (still using the running value)", msg)
-	}
-	changes := Changes(old, cfg)
+	restart = restartRequired(old, cfg)
+	changes = Changes(old, cfg)
 	if len(changes) == 0 {
-		r.cur = cfg // keeps e.g. reformatted rules nodes; nothing else differs
-		if len(restart) > 0 {
-			return nil
+		if commit != nil {
+			if err := commit(); err != nil {
+				return nil, nil, err
+			}
 		}
-		return ErrUnchanged
+		r.logRestart(restart)
+		r.cur = cfg // keeps e.g. reformatted rules nodes; nothing else differs
+		if len(restart) > 0 || commit != nil {
+			return nil, restart, nil
+		}
+		return nil, nil, ErrUnchanged
 	}
 
 	if r.Store != nil {
 		unfinished, err := r.Store.Unfinished(ctx)
 		if err != nil {
-			return fmt.Errorf("checking the queue: %w", err)
+			return nil, nil, fmt.Errorf("checking the queue: %w", err)
 		}
 		if err := unsafeRemovals(old, cfg, unfinished); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	set, err := r.Builder.Build(cfg)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return nil, nil, err
+		}
+	}
+	r.logRestart(restart)
 
 	if cfg.ActivityLog != old.ActivityLog {
 		if err := r.Activity.Reconfigure(cfg.ActivityLog.File, cfg.ActivityLog.RetainDays); err != nil {
@@ -148,7 +160,14 @@ func (r *Reloader) applyLocked(ctx context.Context, raw []byte) error {
 
 	r.Log.Info("config reloaded", "changes", strings.Join(changes, "; "))
 	r.Activity.Printf(activity.Info, "config reloaded: %s", strings.Join(changes, "; "))
-	return nil
+	return changes, restart, nil
+}
+
+func (r *Reloader) logRestart(restart []string) {
+	for _, msg := range restart {
+		r.Log.Warn("config setting needs a restart", "change", msg)
+		r.Activity.Printf(activity.Info, "warning: %s; restart improvearr to apply it (still using the running value)", msg)
+	}
 }
 
 // resolveAPIKey uses the key saved in the database when the reloaded config
@@ -160,7 +179,7 @@ func (r *Reloader) resolveAPIKey(ctx context.Context, old, cfg *config.Config) e
 	}
 	if r.Store == nil {
 		if cfg.Server.APIKey == "" {
-			cfg.Server.APIKey, cfg.Server.APIKeyStored = old.Server.APIKey, old.Server.APIKeyStored
+			cfg.Server.APIKey, cfg.Server.APIKeyStored, cfg.Server.APIKeySource = old.Server.APIKey, old.Server.APIKeyStored, old.Server.APIKeySource
 		}
 		return nil
 	}
