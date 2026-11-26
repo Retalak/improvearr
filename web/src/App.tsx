@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type Candidate, type Service, type Status, type StatusResponse } from './api'
 import Logs from './Logs'
 
@@ -172,7 +172,12 @@ function Services({ title, items }: { title: string; items?: Service[] | null })
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => (location.hash.slice(1) as Tab) || 'queue')
   const [status, setStatus] = useState<StatusResponse>()
-  const [rows, setRows] = useState<Candidate[]>([])
+  // Rows are tagged with the tab they were fetched for, so switching tabs never shows the
+  // previous tab's releases while the new list loads.
+  const [data, setData] = useState<{ tab: Tab; rows: Candidate[] }>()
+  const rows = data?.tab === tab ? data.rows : undefined
+  const tabRef = useRef(tab)
+  tabRef.current = tab
   const [config, setConfig] = useState<unknown>()
   const [error, setError] = useState<string>()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -181,11 +186,18 @@ export default function App() {
   const load = useCallback(async () => {
     try {
       setError(undefined)
-      setStatus(await api.status())
-      if (tab === 'config') setConfig(await api.config())
-      else if (tab !== 'logs') setRows(await api.candidates(tabs.find((t) => t.id === tab)?.statuses))
+      const [st, cands, cfg] = await Promise.all([
+        api.status(),
+        tab !== 'config' && tab !== 'logs' ? api.candidates(tabs.find((t) => t.id === tab)?.statuses) : undefined,
+        tab === 'config' ? api.config() : undefined,
+      ])
+      setStatus(st)
+      // A response for a tab we've since left (slow request, or a poll in flight at switch) is dropped.
+      if (tabRef.current !== tab) return
+      if (cands) setData({ tab, rows: cands })
+      if (cfg !== undefined) setConfig(cfg)
     } catch (e) {
-      setError((e as Error).message)
+      if (tabRef.current === tab) setError((e as Error).message)
     }
   }, [tab])
 
@@ -344,6 +356,8 @@ export default function App() {
           <Logs />
         ) : tab === 'config' ? (
           <pre className="config">{JSON.stringify(config, null, 2)}</pre>
+        ) : !rows ? (
+          <p className="empty">Loading…</p>
         ) : rows.length === 0 ? (
           <p className="empty">Nothing here yet.</p>
         ) : (
