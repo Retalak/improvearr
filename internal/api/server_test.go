@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/settings"
 	"github.com/Retalak/improvearr/internal/sources"
 	"github.com/Retalak/improvearr/internal/store"
 	"github.com/Retalak/improvearr/internal/tracearr"
@@ -255,5 +258,57 @@ func TestNoURLBaseServesAtRoot(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if page := rec.Body.String(); rec.Code != 200 || !strings.Contains(page, `<base href="/">`) || !strings.Contains(page, `urlBase:""`) {
 		t.Errorf("GET / = %d %q", rec.Code, page)
+	}
+}
+
+// Without a settings backend the Settings endpoints say so instead of failing
+// obscurely, and the API key endpoint still returns the key in use.
+func TestSettingsEndpointsWithoutBackend(t *testing.T) {
+	h := newTestServer(t)
+	if rec, body := get(t, h, "/api/v1/settings"); rec.Code != http.StatusNotImplemented || body["error"] == nil {
+		t.Errorf("GET /api/v1/settings = %d %v", rec.Code, body)
+	}
+	if rec, body := get(t, h, "/api/v1/settings/apikey"); rec.Code != 200 || body["key"] != "key" {
+		t.Errorf("GET /api/v1/settings/apikey = %d %v", rec.Code, body)
+	}
+}
+
+type fakeSettings struct{ saveErr error }
+
+func (f fakeSettings) Settings(context.Context) (*settings.Snapshot, error) {
+	return &settings.Snapshot{Version: "v1", Config: json.RawMessage(`{}`)}, nil
+}
+func (f fakeSettings) SaveSettings(_ context.Context, doc []byte, ver string) (*settings.Result, error) {
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	return &settings.Result{Version: "v2", Changes: []string{string(doc)}}, nil
+}
+func (f fakeSettings) RegenerateAPIKey(context.Context) (string, error) { return "", f.saveErr }
+
+func TestPutSettingsStatus(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		body string
+		want int
+	}{
+		{nil, `{"version":"v1","config":{"dry_run":true}}`, 200},
+		{nil, `{"version":"v1","config":[1]}`, 400},
+		{settings.ErrConflict, `{"version":"v1","config":{}}`, 409},
+		{settings.Invalid(errors.New("bad")), `{"version":"v1","config":{}}`, 400},
+		{errors.New("disk full"), `{"version":"v1","config":{}}`, 500},
+	} {
+		cfg := &config.Config{}
+		cfg.Server.APIKey = "key"
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		srv := New(cfg, engine.New(nil, nil, nil, nil, log), nil, nil, fstest.MapFS{}, log, "dev")
+		srv.SetSettings(fakeSettings{saveErr: c.err})
+		req := httptest.NewRequest("PUT", "/api/v1/settings", strings.NewReader(c.body))
+		req.Header.Set("X-Api-Key", "key")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("err %v, body %s: status %d, want %d (%s)", c.err, c.body, rec.Code, c.want, rec.Body)
+		}
 	}
 }

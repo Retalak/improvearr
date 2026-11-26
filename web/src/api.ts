@@ -6,7 +6,14 @@ declare global {
 
 // The Go server injects the API key into index.html. In `npm run dev`, set
 // VITE_API_KEY in web/.env.local instead.
-export const apiKey = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
+let apiKey: string = window.__IMPROVEARR__?.apiKey ?? import.meta.env.VITE_API_KEY ?? ''
+
+// The key requests use. Settings → Security can regenerate it, after which
+// this page switches to the new one (other open tabs need a reload).
+export const getApiKey = () => apiKey
+export const setApiKey = (k: string) => {
+  apiKey = k
+}
 
 // server.url_base, e.g. "/improvearr" behind a reverse proxy; "" at the root.
 export const urlBase = window.__IMPROVEARR__?.urlBase ?? ''
@@ -90,13 +97,47 @@ export interface SyncStatus {
   result?: { releases: number; new: number; queued: number; error?: string }
 }
 
-async function req<T>(method: string, path: string): Promise<T> {
-  const res = await fetch(apiURL(path), { method, headers: { 'X-Api-Key': apiKey } })
+// An API error, with the HTTP status (409: the config file changed underneath the Settings page).
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'X-Api-Key': apiKey }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const res = await fetch(apiURL(path), {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}))
-    throw new Error(body.error ?? res.statusText)
+    const b = await res.json().catch(() => ({}))
+    throw new ApiError(b.error ?? res.statusText, res.status)
   }
   return res.status === 204 ? (undefined as T) : res.json()
+}
+
+// config.yml as the Settings page edits it: the file's own values (unset
+// fields absent), secrets replaced by "<secret:path>" placeholders.
+export type ConfigDoc = Record<string, unknown>
+
+export interface SettingsSnapshot {
+  version: string
+  path: string
+  config: ConfigDoc
+  restart: string[]
+  apiKey: { source: 'config' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
+}
+
+export interface SaveResult {
+  version: string
+  changes: string[]
+  restart: string[]
 }
 
 export const api = {
@@ -105,5 +146,9 @@ export const api = {
     req<Candidate[]>('GET', `/api/v1/candidates${statuses?.length ? `?status=${statuses.join(',')}` : ''}`),
   force: (id: number) => req<Candidate>('POST', `/api/v1/candidates/${id}/force`),
   reject: (id: number) => req<void>('POST', `/api/v1/candidates/${id}/reject`),
-  config: () => req<unknown>('GET', '/api/v1/config'),
+  settings: () => req<SettingsSnapshot>('GET', '/api/v1/settings'),
+  saveSettings: (version: string, config: ConfigDoc) =>
+    req<SaveResult>('PUT', '/api/v1/settings', { version, config }),
+  apiKey: () => req<{ key: string }>('GET', '/api/v1/settings/apikey'),
+  regenerateApiKey: () => req<{ key: string }>('POST', '/api/v1/settings/apikey/regenerate'),
 }

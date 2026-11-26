@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
 import Logs from './Logs'
+import Settings from './settings/Settings'
 
-type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'config'
+type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'settings'
 
 const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
   { id: 'queue', label: 'Queue', statuses: ['held'], hint: 'Qualifying upgrades waiting for their delay or schedule.' },
@@ -25,7 +26,11 @@ const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
     label: 'Logs',
     hint: 'Live activity log: queued releases, downloads, imports, upgrades, Prowlarr polls and errors.',
   },
-  { id: 'config', label: 'Config', hint: 'Effective configuration (secrets hidden).' },
+  {
+    id: 'settings',
+    label: 'Settings',
+    hint: 'Changes are saved to the config file and applied right away, unless marked as needing a restart.',
+  },
 ]
 
 const fmtSize = (b: number) => (b > 0 ? `${(b / 1024 ** 3).toFixed(2)} GB` : '—')
@@ -206,7 +211,21 @@ function Services({ title, items }: { title: string; items?: Service[] | null })
 const inert = { inert: '' } as object
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>(() => (location.hash.slice(1) as Tab) || 'queue')
+  const [tab, setTabState] = useState<Tab>(() => {
+    const h = location.hash.slice(1).split('/')[0] as Tab
+    return tabs.some((t) => t.id === h) ? h : 'queue'
+  })
+  // Leaving Settings with unsaved changes asks first.
+  const settingsDirty = useRef(false)
+  const onDirtyChange = useCallback((d: boolean) => {
+    settingsDirty.current = d
+  }, [])
+  const setTab = (t: Tab) => {
+    if (t === tab) return
+    if (settingsDirty.current && !confirm('Leave Settings? Your unsaved changes will be lost.')) return
+    settingsDirty.current = false
+    setTabState(t)
+  }
   const [status, setStatus] = useState<StatusResponse>()
   // Rows are tagged with the tab they were fetched for. While a newly opened tab loads, the
   // previous tab's list stays up, dimmed and inert, laid out as the tab it came from.
@@ -216,7 +235,6 @@ export default function App() {
   const stale = rowsTab !== tab
   const tabRef = useRef(tab)
   tabRef.current = tab
-  const [config, setConfig] = useState<unknown>()
   const [error, setError] = useState<string>()
   const [menuOpen, setMenuOpen] = useState(false)
   const current = tabs.find((t) => t.id === tab)!
@@ -224,23 +242,22 @@ export default function App() {
   const load = useCallback(async () => {
     try {
       setError(undefined)
-      const [st, cands, cfg] = await Promise.all([
+      const [st, cands] = await Promise.all([
         api.status(),
-        tab !== 'config' && tab !== 'logs' ? api.candidates(tabs.find((t) => t.id === tab)?.statuses) : undefined,
-        tab === 'config' ? api.config() : undefined,
+        tab !== 'settings' && tab !== 'logs' ? api.candidates(tabs.find((t) => t.id === tab)?.statuses) : undefined,
       ])
       setStatus(st)
       // A response for a tab we've since left (slow request, or a poll in flight at switch) is dropped.
       if (tabRef.current !== tab) return
       if (cands) setData({ tab, rows: cands })
-      if (cfg !== undefined) setConfig(cfg)
     } catch (e) {
       if (tabRef.current === tab) setError((e as Error).message)
     }
   }, [tab])
 
   useEffect(() => {
-    location.hash = tab
+    // Settings keeps its own sub-tab in the hash (#settings/rules).
+    if (location.hash.slice(1).split('/')[0] !== tab) location.hash = tab
     load()
     const t = setInterval(load, 10000)
     return () => clearInterval(t)
@@ -384,16 +401,16 @@ export default function App() {
           <div className="dryrun">
             <strong>Dry run</strong> is on for {[...dryRun].join(', ')}: releases are evaluated and held, but nothing
             is downloaded, pushed or imported automatically. Each held release shows what would happen.{' '}
-            <em>Grab now</em> and <em>Import now</em> still work, so you can test single releases for real. Set{' '}
-            <code>dry_run: false</code> and restart to go live.
+            <em>Grab now</em> and <em>Import now</em> still work, so you can test single releases for real. Turn dry
+            run off in <em>Settings → General</em> (or per instance) to go live.
           </div>
         )}
         <p className="hint">{current.hint}</p>
         {error && <div className="error">{error}</div>}
         {tab === 'logs' ? (
           <Logs />
-        ) : tab === 'config' ? (
-          <pre className="config">{JSON.stringify(config, null, 2)}</pre>
+        ) : tab === 'settings' ? (
+          <Settings onDirtyChange={onDirtyChange} onSaved={load} />
         ) : !rows ? (
           <p className="empty">Loading…</p>
         ) : rows.length === 0 ? (
