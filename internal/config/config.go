@@ -55,11 +55,6 @@ type Server struct {
 	// APIKey authenticates webhooks and API calls (X-Api-Key header or ?apikey=).
 	APIKey     string `yaml:"api_key" json:"-"`
 	APIKeyFile string `yaml:"api_key_file" json:"-"`
-	// LegacyUsername and LegacyPassword are the UI login from configs
-	// written before it moved to the database (see package auth). They are
-	// not used, except to move them into the database once.
-	LegacyUsername string `yaml:"username" json:"-"`
-	LegacyPassword string `yaml:"password" json:"-"`
 	// APIKeyStored is true when the key is the one saved in the database
 	// (see ResolveAPIKey), because the config and environment gave no valid key.
 	APIKeyStored bool `yaml:"-" json:"-"`

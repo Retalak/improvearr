@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -319,7 +318,6 @@ var clockTime = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 // secretPaths are the fields that hold secrets. "*" matches any list index.
 var secretPaths = [][]string{
 	{"server", "api_key"},
-	{"server", "password"}, // from configs older than the login in the database
 	{"sonarr", "*", "api_key"},
 	{"radarr", "*", "api_key"},
 	{"download_clients", "*", "password"},
@@ -415,30 +413,6 @@ func Unmask(doc, old *yaml.Node) error {
 		n.Value, n.Tag, n.Style = src.Value, "!!str", src.Style
 		return nil
 	})
-}
-
-// RemoveServerKeys removes keys from the server section of doc, and reports
-// whether there were any to remove.
-func RemoveServerKeys(doc *yaml.Node, keys ...string) bool {
-	srv := resolve(lookup(doc, []string{"server"}))
-	if srv == nil || srv.Kind != yaml.MappingNode {
-		return false
-	}
-	out := srv.Content[:0]
-	removed := false
-	for i := 0; i+1 < len(srv.Content); i += 2 {
-		k := resolve(srv.Content[i]).Value
-		if slices.Contains(keys, k) {
-			removed = true
-			continue
-		}
-		out = append(out, srv.Content[i], srv.Content[i+1])
-	}
-	srv.Content = out
-	if len(out) == 0 {
-		srv.Style = yaml.FlowStyle // server: {}
-	}
-	return removed
 }
 
 func lookup(n *yaml.Node, path []string) *yaml.Node {
