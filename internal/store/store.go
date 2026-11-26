@@ -81,6 +81,9 @@ type Candidate struct {
 	// (repacks_skip_delay). It is due at once and does not set the group's
 	// shared delay timer for other releases of the same item(s).
 	SkipDelay bool `json:"skipDelay"`
+	// DelayFactor is the delay_factor that scaled this release's hold, shared
+	// by its group. 0 = the delay was not scaled.
+	DelayFactor float64 `json:"delayFactor,omitempty"`
 }
 
 type Store struct{ db *sql.DB }
@@ -121,6 +124,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	manual INTEGER NOT NULL DEFAULT 0,
 	skip_delay INTEGER NOT NULL DEFAULT 0,
 	queue_wait INTEGER NOT NULL DEFAULT 0,
+	delay_factor REAL NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -172,6 +176,7 @@ func migrate(db *sql.DB) error {
 		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0"},
 		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0"},
 		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0"},
+		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
@@ -247,13 +252,14 @@ func (s *Store) Insert(ctx context.Context, c *Candidate) error {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO candidates (instance, group_key, source, title, download_url, magnet_url, protocol,
 			indexer, size, publish_date, media_title, item_ids, item_label, quality, quality_rank, revision,
-			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at, skip_delay)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at, skip_delay,
+			delay_factor)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(instance, title, indexer) DO NOTHING`,
 		c.Instance, c.GroupKey, c.Source, c.Title, c.DownloadURL, c.MagnetURL, c.Protocol,
 		c.Indexer, c.Size, unix(c.PublishDate), c.MediaTitle, string(ids), c.ItemLabel, c.Quality, c.QualityRank,
 		c.Revision, c.FormatScore, c.CurrentLabel, c.Status, c.Reason, unix(c.FirstSeen), unix(c.HoldUntil),
-		unixPtr(c.DecidedAt), unix(c.StageAt), c.SkipDelay)
+		unixPtr(c.DecidedAt), unix(c.StageAt), c.SkipDelay, c.DelayFactor)
 	if err != nil {
 		return err
 	}
@@ -280,7 +286,7 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -295,7 +301,7 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
@@ -355,19 +361,25 @@ func (s *Store) Get(ctx context.Context, id int64) (*Candidate, error) {
 }
 
 // GroupHoldUntil returns the hold deadline already set for a group's held
-// candidates. Releases queued with SkipDelay don't count: they don't start the
-// shared delay timer.
-func (s *Store) GroupHoldUntil(ctx context.Context, groupKey string) (time.Time, bool, error) {
-	var t sql.NullInt64
+// candidates, and the delay factor that set it. Releases queued with SkipDelay
+// don't count: they don't start the shared delay timer.
+func (s *Store) GroupHoldUntil(ctx context.Context, groupKey string) (time.Time, float64, bool, error) {
+	var t int64
+	var f float64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT MIN(hold_until) FROM candidates WHERE group_key=? AND status=? AND skip_delay=0`,
-		groupKey, StatusHeld).Scan(&t)
-	return fromUnix(t.Int64), t.Valid, err
+		`SELECT hold_until, delay_factor FROM candidates WHERE group_key=? AND status=? AND skip_delay=0
+		ORDER BY hold_until LIMIT 1`,
+		groupKey, StatusHeld).Scan(&t, &f)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, 0, false, nil
+	}
+	return fromUnix(t), f, err == nil, err
 }
 
-// SetGroupHoldUntil moves the hold deadline of a group's held candidates.
+// SetGroupHoldUntil moves the hold deadline of a group's held candidates. The
+// delay is no longer the one delay_factor scaled, so their factor is cleared.
 func (s *Store) SetGroupHoldUntil(ctx context.Context, groupKey string, t time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET hold_until=? WHERE group_key=? AND status=?`,
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET hold_until=?, delay_factor=0 WHERE group_key=? AND status=?`,
 		unix(t), groupKey, StatusHeld)
 	return err
 }

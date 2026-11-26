@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,6 +190,9 @@ type evaluation struct {
 	// queued names the *arr's own downloads for items that have no file yet. The
 	// release beats them, but must wait for them to land before it is grabbed.
 	queued []string
+	// fileQualities are the quality IDs of the existing (or queued) files the
+	// release was judged against; delay_factor scales the delay by the worst.
+	fileQualities []int
 }
 
 func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*evaluation, error) {
@@ -215,6 +219,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 	// reporting false once the release is out.
 	against := func(item arr.MediaItem, f *arr.MediaFile, what string) (bool, error) {
 		compared++
+		ev.fileQualities = append(ev.fileQualities, f.Quality.Quality.ID)
 		current = append(current, fmt.Sprintf("%s%s (%d)", what, f.Quality.Quality.Name, f.CustomFormatScore))
 		ev.current = strings.Join(current, ", ")
 		if excluded != "" {
@@ -362,6 +367,34 @@ func delayBypass(rules config.Rules, ev *evaluation) string {
 	return "delay skipped: " + strings.Join(met, ", ")
 }
 
+// scaledDelay returns the delay for a qualifying release under delay_factor,
+// and the factor if it changed the delay (0 otherwise). The existing file's
+// position among the profile's enabled qualities sets it: the top one gets
+// the full delay, the bottom one delay × factor, and those between are spaced
+// evenly, rounded down to the minute. With several files (a season pack) the
+// worst one counts.
+func scaledDelay(rules config.Rules, ev *evaluation) (time.Duration, float64) {
+	delay, f := rules.Delay.D(), rules.DelayFactor
+	if delay <= 0 || f <= 0 || f == 1 || ev.profile == nil || len(ev.fileQualities) == 0 {
+		return delay, 0
+	}
+	pos, n := -1, 0
+	for _, id := range ev.fileQualities {
+		p, total := ev.profile.Tier(id)
+		if pos < 0 || p < pos {
+			pos = p
+		}
+		n = total
+	}
+	if n < 2 || pos >= n-1 {
+		return delay, 0
+	}
+	mult := f + (1-f)*float64(pos)/float64(n-1)
+	// The epsilon keeps float error from rounding an exact minute down.
+	mins := math.Floor(delay.Minutes()*mult + 1e-9)
+	return time.Duration(mins) * time.Minute, f
+}
+
 // Submit evaluates a release against one instance and records the outcome.
 func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store.Candidate, error) {
 	inst, ok := e.Instance(instName)
@@ -428,12 +461,13 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 			}
 			break
 		}
-		c.HoldUntil = now.Add(rules.Delay.D())
+		delay, factor := scaledDelay(rules, ev)
+		c.HoldUntil, c.DelayFactor = now.Add(delay), factor
 		// Join an existing hold for the same item(s) so the delay runs from the first release.
-		if t, ok, err := e.store.GroupHoldUntil(ctx, c.GroupKey); err != nil {
+		if t, f, ok, err := e.store.GroupHoldUntil(ctx, c.GroupKey); err != nil {
 			return nil, err
 		} else if ok {
-			c.HoldUntil = t
+			c.HoldUntil, c.DelayFactor = t, f
 		}
 	case ev.missing && rules.Missing == "passthrough":
 		c.Status = store.StatusHeld // pushed to the *arr on the next tick with no delay or gates
