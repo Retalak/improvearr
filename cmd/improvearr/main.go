@@ -127,9 +127,9 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	defer act.Printf(activity.Info, "improvearr stopped")
 	switch {
 	case generated:
-		reload.LogGeneratedAPIKey(log, cfg)
+		reload.LogGeneratedAPIKey(log)
 	case cfg.Server.APIKeyStored:
-		log.Info("using the API key saved in the database; set server.api_key to choose your own", "key", cfg.Server.APIKey)
+		log.Info("using the API key saved in the database (see Settings → Security in the UI); set server.api_key to choose your own")
 	}
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
