@@ -179,8 +179,8 @@ type Rules struct {
 	// DownloadTimeout fails downloads that have not completed within this time. 0 = never.
 	DownloadTimeout Duration `yaml:"download_timeout" json:"download_timeout"`
 	// TorrentTimeoutAction is what happens to a torrent that reaches DownloadTimeout:
-	// "delete" (default; remove and blocklist it), "delete_if_empty" (only when
-	// nothing has been downloaded yet; otherwise keep waiting) or "none" (keep
+	// "delete" (default; remove and blocklist it), "delete_if_empty" (remove and
+	// blocklist it only if stalled at 0%; otherwise keep waiting) or "none" (keep
 	// waiting). Usenet downloads are always deleted.
 	TorrentTimeoutAction string `yaml:"torrent_timeout_action" json:"torrent_timeout_action"`
 	// RemoveAfterImport removes torrents from the client after a successful import
