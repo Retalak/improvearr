@@ -190,10 +190,10 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         def: 'delete',
         options: [
           { value: 'delete', label: 'Delete and blocklist' },
-          { value: 'delete_if_empty', label: 'Delete only if nothing downloaded' },
+          { value: 'delete_if_empty', label: 'Delete and blocklist if stalled at 0%' },
           { value: 'none', label: 'Keep waiting' },
         ],
-        help: 'What to do with a torrent that reaches the download timeout. “Delete only if nothing downloaded” keeps torrents that have started, which helps avoid hit-and-runs. Usenet downloads are always removed.',
+        help: 'What to do with a torrent that reaches the download timeout. “Delete and blocklist if stalled at 0%” keeps torrents that have downloaded anything, which helps avoid hit-and-runs. Usenet downloads are always removed.',
       },
       {
         path: ['remove_after_import'],
