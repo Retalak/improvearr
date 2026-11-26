@@ -151,14 +151,6 @@ func restartRequired(old, cfg *config.Config) []string {
 	return out
 }
 
-// keepGeneratedAPIKey stops a reload from replacing the temporary API key
-// made at start-up (when none is configured) with a new random one.
-func keepGeneratedAPIKey(old, cfg *config.Config) {
-	if old.Server.APIKeyGenerated && cfg.Server.APIKeyGenerated {
-		cfg.Server.APIKey = old.Server.APIKey
-	}
-}
-
 // unsafeRemovals checks that cfg does not drop an instance or download client
 // that releases in the queue still depend on. Removing one would fail those
 // releases and could leave downloads behind in the download client that

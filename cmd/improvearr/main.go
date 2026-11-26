@@ -54,6 +54,11 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 		return err
 	}
 	defer act.Close()
+	reload.LogIgnoredAPIKeys(log, act, cfg)
+	generated, err := config.ResolveAPIKey(context.Background(), cfg, st)
+	if err != nil {
+		return err
+	}
 
 	builder := reload.NewBuilder()
 	set, err := builder.Build(cfg)
@@ -119,8 +124,11 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	act.Printf(activity.Info, "improvearr %s started (%d sonarr, %d radarr, %d download clients, prowlarr %t, tracearr %t%s)",
 		version, len(cfg.Sonarr), len(cfg.Radarr), len(set.Clients), cfg.Prowlarr != nil, set.Tracearr != nil, dry)
 	defer act.Printf(activity.Info, "improvearr stopped")
-	if cfg.Server.APIKeyGenerated {
-		log.Warn("no server.api_key configured; generated a temporary one (it changes on restart)", "key", cfg.Server.APIKey)
+	switch {
+	case generated:
+		reload.LogGeneratedAPIKey(log, cfg)
+	case cfg.Server.APIKeyStored:
+		log.Info("using the API key saved in the database; set server.api_key to choose your own", "key", cfg.Server.APIKey)
 	}
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err

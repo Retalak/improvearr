@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -16,7 +17,30 @@ func TestLoadExample(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v %+v", cfg.DownloadClients, cfg.Sonarr[0])
 	}
 	r := cfg.Radarr[0].Rules
-	if r.Delay.D() != 24*time.Hour || r.MaxUpgrades != 3 || r.Schedule.Gate != "import" || len(r.Schedule.Windows) != 2 {
+	if r.Delay.D() != 3*time.Hour || r.MaxUpgrades != 3 || r.MaxHold.D() != 72*time.Hour || r.Schedule.Gate != "import" {
+		t.Fatalf("unexpected rules: %+v", r)
+	}
+	if !reflect.DeepEqual(r, cfg.Rules) {
+		t.Fatalf("radarr has no rules override, so it should use the global rules:\n%+v\n%+v", r, cfg.Rules)
+	}
+}
+
+func TestInstanceRulesOverride(t *testing.T) {
+	cfg, err := Parse([]byte(`
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push, rules: {delay: 24h}}
+rules:
+  delay: 6h
+  max_upgrades: 3
+  schedule:
+    gate: both
+    windows: [{start: "22:00", end: "06:00"}, {days: [sat, sun], start: "10:00", end: "12:00"}]
+`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Sonarr[0].Rules
+	if r.Delay.D() != 24*time.Hour || r.MaxUpgrades != 3 || r.Schedule.Gate != "both" || len(r.Schedule.Windows) != 2 {
 		t.Fatalf("per-instance override should only replace delay: %+v", r)
 	}
 }
