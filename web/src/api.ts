@@ -134,6 +134,19 @@ export interface SettingsSnapshot {
   apiKey: { source: 'config' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
 }
 
+// What a connection test or profile list is for: an instance, download client, Prowlarr or Tracearr.
+export type EntityType = 'sonarr' | 'radarr' | 'download_client' | 'prowlarr' | 'tracearr'
+
+export interface TestResult {
+  ok: boolean
+  message: string
+}
+
+export interface Profile {
+  id: number
+  name: string
+}
+
 export interface SaveResult {
   version: string
   changes: string[]
@@ -151,4 +164,8 @@ export const api = {
     req<SaveResult>('PUT', '/api/v1/settings', { version, config }),
   apiKey: () => req<{ key: string }>('GET', '/api/v1/settings/apikey'),
   regenerateApiKey: () => req<{ key: string }>('POST', '/api/v1/settings/apikey/regenerate'),
+  // Both take an entry as it is in the Settings form, saved or not.
+  testConnection: (type: EntityType, config: unknown) => req<TestResult>('POST', '/api/v1/settings/test', { type, config }),
+  profiles: (type: 'sonarr' | 'radarr', config: unknown) =>
+    req<{ profiles: Profile[] }>('POST', '/api/v1/settings/profiles', { type, config }),
 }

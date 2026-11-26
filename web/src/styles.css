@@ -366,3 +366,17 @@ input[type=time].input { width: auto; }
   .mapping > :nth-child(4) { grid-column: 2; grid-row: 1; }
   .mapping.head { display: none; }
 }
+
+/* Connection tests and the quality profile picker. */
+.test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0 4px; }
+.test-result { font-size: 13px; overflow-wrap: anywhere; min-width: 0; flex: 1 1 240px; }
+.test-result.ok { color: var(--ok); }
+.test-result.bad { color: #ff8a8a; }
+.bad-text { color: #ff8a8a; }
+.profiles { display: flex; flex-direction: column; gap: 6px; }
+.profile-sources { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.profile-source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.profile-source .source-name { margin-right: 2px; }
+.profile-source .chip { padding: 2px 9px; }
+.profile-source .chip:hover { color: var(--text); border-color: var(--accent); }
+.tag-chip.flagged { background: rgba(255,165,0,.18); color: var(--warn); }

@@ -356,12 +356,15 @@ export function TagsInput({
   numeric,
   placeholder,
   disabled,
+  flag,
 }: {
   value: (string | number)[]
   onChange: (v: (string | number)[]) => void
   numeric?: boolean
   placeholder?: string
   disabled?: boolean
+  // flag returns a warning for a value (shown on hover), or undefined.
+  flag?: (v: string | number) => string | undefined
 }) {
   const [text, setText] = useState('')
   const add = () => {
@@ -378,7 +381,8 @@ export function TagsInput({
   return (
     <div className={`tags input${disabled ? ' disabled' : ''}`}>
       {value.map((v, i) => (
-        <span key={`${v}-${i}`} className="tag-chip">
+        <span key={`${v}-${i}`} className={`tag-chip${flag?.(v) ? ' flagged' : ''}`} title={flag?.(v)}>
+          {flag?.(v) && <span aria-hidden="true">⚠ </span>}
           {v}
           {!disabled && (
             <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>

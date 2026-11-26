@@ -16,6 +16,7 @@ import {
 } from './controls'
 import { delIn, durationMs, getIn, pathKey, setIn, validate, type Errors, type Obj, type Path } from './doc'
 import { countOverrides, RulesEditor } from './Rules'
+import { ConnectionTest, type ProfileSource } from './remote'
 
 type TabId = 'general' | 'security' | 'rules' | 'instances' | 'clients' | 'prowlarr' | 'tracearr'
 
@@ -230,6 +231,9 @@ export default function Settings({ onDirtyChange, onSaved }: { onDirtyChange?: (
               errors={shownErrors}
               base={['rules']}
               tracearr={doc.tracearr != null}
+              profileSources={(['sonarr', 'radarr'] as const).flatMap((kind) =>
+                ((doc[kind] as Obj[] | undefined) ?? []).map((c): ProfileSource => ({ name: String(c?.name ?? ''), kind, config: c ?? {} })),
+              )}
             />
           </>
         )}
@@ -552,6 +556,7 @@ function InstanceForm({ doc, update, errors, kind, i, onRemove }: TabProps & { k
                 <CopyButton get={() => compat} />
               </div>
             </Field>
+            <ConnectionTest type={kind} config={getIn(doc, [kind, i])} ready={!!url.value && !!key.value} />
           </Section>
           <Section title="Upgrades">
             <Field
@@ -612,6 +617,7 @@ function InstanceForm({ doc, update, errors, kind, i, onRemove }: TabProps & { k
             errors={errors}
             base={[kind, i, 'rules']}
             tracearr={doc.tracearr != null}
+            profileSources={[{ name: String(name.value ?? ''), kind, config: (getIn(doc, [kind, i]) as Obj) ?? {} }]}
           />
         </>
       )}
@@ -768,6 +774,7 @@ function ClientForm({ doc, update, errors, i, onRemove }: TabProps & { i: number
         >
           <TextInput value={cat.value as string} placeholder="improvearr" onChange={(v) => cat.set(v || undefined)} />
         </Field>
+        <ConnectionTest type="download_client" config={getIn(doc, ['download_clients', i])} ready={!!url.value} />
       </Section>
       <Section
         title="Path mappings"
@@ -880,6 +887,7 @@ function Prowlarr({ doc, update, errors }: TabProps) {
         <Field label="API key" error={key.error} help="Prowlarr → Settings → General → API Key.">
           <SecretInput value={key.value} invalid={!!key.error} onChange={(v) => key.set(v ?? '')} />
         </Field>
+        <ConnectionTest type="prowlarr" config={doc.prowlarr} ready={!!url.value && !!key.value} />
       </Section>
       <Section title="Polling">
         <Field
@@ -926,6 +934,7 @@ function Tracearr({ doc, update, errors }: TabProps) {
         <Field label="Cache time" error={ttl.error} help="How long Tracearr’s list of streams is reused before asking again.">
           <DurationInput value={ttl.value} placeholder="15s" onChange={ttl.set} />
         </Field>
+        <ConnectionTest type="tracearr" config={doc.tracearr} ready={!!url.value && !!key.value} />
       </Section>
       {!hasPlaybackRule(doc) && (
         <div className="note">

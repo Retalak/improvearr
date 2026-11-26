@@ -202,6 +202,8 @@ The **Settings** page edits `config.yml` and applies the change at once, the sam
 - Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
 - The previous version of the file is saved as `config.yml.bak` next to it.
 - API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one.
+- **Test connection** (on each Sonarr/Radarr instance, download client, Prowlarr and Tracearr) connects with the settings as they are in the form, before you save, using the saved secret for any you haven't retyped. For Sonarr/Radarr it also checks that the app at that address is the right one. The Prowlarr test only calls Prowlarr's status endpoint, so no indexer is queried.
+- The **Quality profiles** rule lists each instance's quality profiles to add with one click (the global rules list every instance's). Names that match no profile are flagged.
 - Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.
 - improvearr needs write access to the config file (and, to write it atomically, its directory). If the file is mounted on its own in Docker, it is overwritten in place.
 

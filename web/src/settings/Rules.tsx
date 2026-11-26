@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react'
 import { DurationInput, Field, NumberInput, Section, Select, TagsInput, TextInput, Toggle } from './controls'
+import { useProfiles, type ProfileSource } from './remote'
 import { delIn, durationMs, getIn, has, pathKey, setIn, type Errors, type Obj, type Path } from './doc'
 
 type Kind = 'bool' | 'int' | 'float' | 'duration' | 'select' | 'tags' | 'text' | 'score' | 'windows' | 'timezone'
@@ -293,6 +294,79 @@ function Windows({ value, onChange, disabled, errors, base }: { value: Obj[]; on
   )
 }
 
+// ProfilePicker edits quality_profiles: typed names or IDs, plus the
+// profiles each instance actually has, one click to add. Entries that match no
+// profile of any instance are flagged.
+function ProfilePicker({
+  value,
+  onChange,
+  disabled,
+  placeholder,
+  sources,
+}: {
+  value: string[]
+  onChange: (v: string[]) => void
+  disabled?: boolean
+  placeholder?: string
+  sources: ProfileSource[]
+}) {
+  const { bySource, reload } = useProfiles(sources)
+  const loaded = bySource.flatMap((b) => (b.state && !b.state.loading && b.state.profiles ? b.state.profiles : []))
+  const allLoaded = bySource.length > 0 && bySource.every((b) => b.state && !b.state.loading && b.state.profiles)
+  const lower = new Set(value.map((v) => v.trim().toLowerCase()))
+  const known = (v: string | number) => {
+    const s = String(v).trim().toLowerCase()
+    return loaded.some((p) => p.name.toLowerCase() === s || String(p.id) === s)
+  }
+  const many = bySource.length > 1
+  return (
+    <div className="profiles">
+      <TagsInput
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        onChange={(l) => onChange(l.map(String))}
+        flag={allLoaded ? (v) => (known(v) ? undefined : 'No instance has a quality profile with this name or ID') : undefined}
+      />
+      {!disabled && (
+        <div className="profile-sources">
+          {bySource.length === 0 && <span className="sub">Add a Sonarr or Radarr instance to pick from its profiles.</span>}
+          {bySource.map(({ source, state }) => {
+            const avail = state && !state.loading ? (state.profiles ?? []).filter((p) => !lower.has(p.name.toLowerCase()) && !lower.has(String(p.id))) : []
+            return (
+              <div key={source.kind + source.name} className="profile-source">
+                {many && <span className="sub source-name">{source.name || source.kind}:</span>}
+                {!state ? (
+                  <span className="sub">enter its URL and API key to list its profiles</span>
+                ) : state.loading ? (
+                  <span className="sub">loading profiles…</span>
+                ) : state.error ? (
+                  <span className="sub bad-text" title={state.error}>
+                    couldn’t list profiles: {state.error.length > 80 ? state.error.slice(0, 80) + '…' : state.error}
+                  </span>
+                ) : avail.length === 0 ? (
+                  <span className="sub">{state.profiles?.length ? 'all added' : 'no profiles'}</span>
+                ) : (
+                  avail.map((p) => (
+                    <button key={p.id} type="button" className="chip" title={`Add ${p.name} (ID ${p.id})`} onClick={() => onChange([...value, p.name])}>
+                      + {p.name}
+                    </button>
+                  ))
+                )}
+              </div>
+            )
+          })}
+          {bySource.some((b) => b.state) && (
+            <button type="button" className="link-btn" onClick={reload} title="List the profiles again">
+              Refresh
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 let timezones: string[] | undefined
 function timezoneList() {
   if (!timezones) {
@@ -325,6 +399,7 @@ export function RulesEditor({
   errors,
   base,
   tracearr,
+  profileSources = [],
 }: {
   value: unknown
   onChange: (next: Obj | undefined) => void
@@ -332,6 +407,8 @@ export function RulesEditor({
   errors: Errors
   base: Path
   tracearr: boolean
+  // Instances whose quality profiles are offered for the quality_profiles rule.
+  profileSources?: ProfileSource[]
 }) {
   const instance = inherited !== undefined
   const rules = (value && typeof value === 'object' ? value : {}) as Obj
@@ -399,11 +476,12 @@ export function RulesEditor({
         )
       case 'tags':
         return (
-          <TagsInput
-            value={Array.isArray(v) ? v : []}
+          <ProfilePicker
+            value={Array.isArray(v) ? v.map(String) : []}
             disabled={disabled}
             placeholder={instance && !disabled ? 'Every profile' : r.placeholder}
-            onChange={(list) => (list.length === 0 ? unset([]) : set(r, list.map(String)))}
+            sources={profileSources}
+            onChange={(list) => (list.length === 0 ? unset([]) : set(r, list))}
           />
         )
       case 'windows':

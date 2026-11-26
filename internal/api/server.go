@@ -45,6 +45,7 @@ type Settings interface {
 	Settings(ctx context.Context) (*settings.Snapshot, error)
 	SaveSettings(ctx context.Context, doc []byte, version string) (*settings.Result, error)
 	RegenerateAPIKey(ctx context.Context) (string, error)
+	DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error
 }
 
 // SetSettings lets the Settings page edit the config through st. Call it
@@ -84,6 +85,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings", s.putSettings)
 	mux.HandleFunc("GET /api/v1/settings/apikey", s.getAPIKey)
 	mux.HandleFunc("POST /api/v1/settings/apikey/regenerate", s.regenerateAPIKey)
+	mux.HandleFunc("POST /api/v1/settings/test", s.testConnection)
+	mux.HandleFunc("POST /api/v1/settings/profiles", s.listProfiles)
 	mux.HandleFunc("GET /api/v1/logs", s.getLogs)
 	mux.HandleFunc("GET /api/v1/logs/stream", s.streamLogs)
 
