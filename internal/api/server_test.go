@@ -15,6 +15,7 @@ import (
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/sources"
 	"github.com/Retalak/improvearr/internal/store"
 	"github.com/Retalak/improvearr/internal/tracearr"
 )
@@ -114,6 +115,48 @@ func TestStatusMonitoring(t *testing.T) {
 	m = status(tracearr.New(srv.URL, "trr_pub_x", "", time.Nanosecond))
 	if len(m) != 1 || m[0].(map[string]any)["ok"] != false || m[0].(map[string]any)["error"] == "" {
 		t.Fatalf("monitoring with rejected key = %v", m)
+	}
+}
+
+// /api/v1/status lists Prowlarr under "instances" (Apps) with its sync status,
+// and omits it when unconfigured.
+func TestStatusProwlarr(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{}
+	cfg.Server.APIKey = "key"
+	ui := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}
+	status := func(p *sources.Prowlarr) []any {
+		t.Helper()
+		srv := New(cfg, engine.New(st, nil, nil, nil, log), st, nil, ui, log, "1.2.3")
+		srv.SetProwlarr(func() *sources.Prowlarr { return p })
+		rec, body := get(t, srv.Handler(), "/api/v1/status")
+		if rec.Code != 200 {
+			t.Fatalf("status %d: %v", rec.Code, body)
+		}
+		m, _ := body["instances"].([]any)
+		return m
+	}
+
+	if m := status(nil); len(m) != 0 {
+		t.Fatalf("instances without prowlarr = %v, want empty", m)
+	}
+
+	prowlarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer prowlarr.Close()
+	m := status(sources.NewProwlarr(config.Prowlarr{URL: prowlarr.URL}, nil, nil, log, nil))
+	if len(m) != 1 {
+		t.Fatalf("instances with prowlarr = %v", m)
+	}
+	p := m[0].(map[string]any)
+	if p["name"] != "Prowlarr" || p["ok"] != true || p["sync"] == nil {
+		t.Fatalf("prowlarr = %v", p)
 	}
 }
 

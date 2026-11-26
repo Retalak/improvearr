@@ -78,6 +78,15 @@ export interface Service {
   dryRun?: boolean
   ok: boolean
   error?: string
+  sync?: SyncStatus
+}
+
+// Prowlarr's last and next sync. Times are absent when not known yet.
+export interface SyncStatus {
+  last?: string
+  next?: string
+  running?: boolean
+  result?: { releases: number; new: number; queued: number; error?: string }
 }
 
 async function req<T>(method: string, path: string): Promise<T> {
