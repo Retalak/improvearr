@@ -1,6 +1,6 @@
 declare global {
   interface Window {
-    __IMPROVEARR__?: { apiKey: string; urlBase?: string }
+    __IMPROVEARR__?: { apiKey: string; urlBase?: string; login?: boolean }
   }
 }
 
@@ -17,6 +17,10 @@ export const setApiKey = (k: string) => {
 
 // server.url_base, e.g. "/improvearr" behind a reverse proxy; "" at the root.
 export const urlBase = window.__IMPROVEARR__?.urlBase ?? ''
+
+// login is true when the UI is behind improvearr's login form (server.username
+// is set), so the page offers to sign out.
+export const login = window.__IMPROVEARR__?.login ?? false
 
 // apiURL turns an absolute API path such as "/api/v1/status" into one under urlBase.
 export const apiURL = (path: string) => urlBase + path
