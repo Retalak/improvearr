@@ -316,6 +316,59 @@ func (c *Client) File(ctx context.Context, item MediaItem) (*MediaFile, error) {
 	}
 }
 
+// QueuedRelease is a download in the *arr's queue for one item.
+type QueuedRelease struct {
+	ItemID            int // episode (Sonarr) or movie (Radarr) ID
+	Title             string
+	Quality           QualityModel
+	CustomFormatScore int
+}
+
+// File returns the queued release as a stand-in for the file it will become.
+func (q QueuedRelease) File() *MediaFile {
+	return &MediaFile{Quality: q.Quality, CustomFormatScore: q.CustomFormatScore}
+}
+
+// Queued returns the *arr's queued downloads for the given items. Downloads
+// that failed or that the *arr ignores are left out: they will not become a file.
+func (c *Client) Queued(ctx context.Context, itemIDs ...int) ([]QueuedRelease, error) {
+	if len(itemIDs) == 0 {
+		return nil, nil
+	}
+	q := url.Values{}
+	if c.Kind == Sonarr {
+		for _, id := range itemIDs {
+			q.Add("episodeIds", strconv.Itoa(id))
+		}
+	} else {
+		q.Set("movieId", strconv.Itoa(itemIDs[0]))
+	}
+	var recs []struct {
+		EpisodeID            int          `json:"episodeId"`
+		MovieID              int          `json:"movieId"`
+		Title                string       `json:"title"`
+		Quality              QualityModel `json:"quality"`
+		CustomFormatScore    int          `json:"customFormatScore"`
+		TrackedDownloadState string       `json:"trackedDownloadState"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v3/queue/details", q, nil, &recs); err != nil {
+		return nil, err
+	}
+	var out []QueuedRelease
+	for _, r := range recs {
+		switch r.TrackedDownloadState {
+		case "failed", "failedPending", "ignored":
+			continue
+		}
+		id := r.MovieID
+		if c.Kind == Sonarr {
+			id = r.EpisodeID
+		}
+		out = append(out, QueuedRelease{ItemID: id, Title: r.Title, Quality: r.Quality, CustomFormatScore: r.CustomFormatScore})
+	}
+	return out, nil
+}
+
 // QualityProfile fetches (and briefly caches) a quality profile.
 func (c *Client) QualityProfile(ctx context.Context, id int) (*QualityProfile, error) {
 	c.mu.Lock()

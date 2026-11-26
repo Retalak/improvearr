@@ -119,3 +119,32 @@ func TestRejectedAPIKeyIsNotRetried(t *testing.T) {
 		t.Fatalf("server contacted %d times, want 1", hits)
 	}
 }
+
+func TestQueued(t *testing.T) {
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		_, _ = w.Write([]byte(`[
+			{"episodeId":10,"movieId":0,"title":"A.720p","quality":{"quality":{"id":5,"name":"WEBDL-720p"}},"customFormatScore":20,"trackedDownloadState":"downloading"},
+			{"episodeId":11,"title":"B.1080p","quality":{"quality":{"id":3,"name":"WEBDL-1080p"}},"trackedDownloadState":"failedPending"},
+			{"episodeId":11,"title":"C.1080p","quality":{"quality":{"id":3,"name":"WEBDL-1080p"}},"trackedDownloadState":"importPending"}
+		]`))
+	}))
+	t.Cleanup(srv.Close)
+	q, err := New("sonarr", Sonarr, srv.URL, "k").Queued(context.Background(), 10, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query != "episodeIds=10&episodeIds=11" {
+		t.Fatalf("query = %s", query)
+	}
+	if len(q) != 2 || q[0].ItemID != 10 || q[0].CustomFormatScore != 20 || q[0].File().Quality.Quality.Name != "WEBDL-720p" ||
+		q[1].Title != "C.1080p" {
+		t.Fatalf("queued = %+v", q)
+	}
+
+	_, err = New("radarr", Radarr, srv.URL, "k").Queued(context.Background(), 614)
+	if err != nil || query != "movieId=614" {
+		t.Fatalf("radarr query = %s, err = %v", query, err)
+	}
+}

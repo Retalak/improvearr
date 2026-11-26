@@ -180,12 +180,15 @@ func (e *Engine) evalOptions(inst *Instance) EvalOptions {
 type evaluation struct {
 	parsed  *arr.ParsedRelease
 	profile *arr.QualityProfile
-	missing bool   // no existing file for any item
+	missing bool   // no existing or queued file for any item
 	reason  string // human-readable decision
 	ok      bool   // qualifies as an upgrade under all rules except timing
 	current string // label of the existing file(s)
 	repacks []int  // item IDs for which the release is a proper/repack of the existing file
 	repack  bool   // the release is a proper/repack for every item that has a file
+	// queued names the *arr's own downloads for items that have no file yet. The
+	// release beats them, but must wait for them to land before it is grabbed.
+	queued []string
 }
 
 func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*evaluation, error) {
@@ -206,54 +209,103 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 
 	excluded := profileExcluded(inst, parsed.Media.QualityProfileID, ev.profile)
 
-	withFile := 0
+	compared := 0
 	var reasons, current []string
+	// against judges the release against an item's existing or queued file,
+	// reporting false once the release is out.
+	against := func(item arr.MediaItem, f *arr.MediaFile, what string) (bool, error) {
+		compared++
+		current = append(current, fmt.Sprintf("%s%s (%d)", what, f.Quality.Quality.Name, f.CustomFormatScore))
+		ev.current = strings.Join(current, ", ")
+		if excluded != "" {
+			ev.reason = excluded
+			return false, nil
+		}
+		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
+		if !v.Upgrade {
+			ev.reason = prefixItem(c.Kind, parsed.Items, item, what+v.Reason)
+			return false, nil
+		}
+		if reason, err := e.limitReached(ctx, inst, item.ID, v); err != nil {
+			return false, err
+		} else if reason != "" {
+			ev.reason = prefixItem(c.Kind, parsed.Items, item, reason)
+			return false, nil
+		}
+		reasons = append(reasons, what+v.Reason)
+		if v.Repack {
+			ev.repacks = append(ev.repacks, item.ID)
+		}
+		return true, nil
+	}
+
+	var noFile []arr.MediaItem
 	for _, item := range parsed.Items {
 		f, err := c.File(ctx, item)
 		if err != nil {
 			return nil, err
 		}
 		if f == nil {
+			noFile = append(noFile, item)
 			continue
 		}
-		withFile++
-		current = append(current, fmt.Sprintf("%s (%d)", f.Quality.Quality.Name, f.CustomFormatScore))
-		ev.current = strings.Join(current, ", ")
-		if excluded != "" {
-			ev.reason = excluded
-			return ev, nil
-		}
-		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
-		if !v.Upgrade {
-			ev.reason = prefixItem(c.Kind, parsed.Items, item, v.Reason)
-			return ev, nil
-		}
-		if reason, err := e.limitReached(ctx, inst, item.ID, v); err != nil {
-			return nil, err
-		} else if reason != "" {
-			ev.reason = prefixItem(c.Kind, parsed.Items, item, reason)
-			return ev, nil
-		}
-		reasons = append(reasons, v.Reason)
-		if v.Repack {
-			ev.repacks = append(ev.repacks, item.ID)
+		if ok, err := against(item, f, ""); !ok {
+			return ev, err
 		}
 	}
-	if withFile == 0 {
+
+	missing := 0
+	if len(noFile) > 0 {
+		// The *arr may already be downloading a first file for these: judge the
+		// release against that instead of throwing it out as "no existing file".
+		ids := make([]int, len(noFile))
+		for i, it := range noFile {
+			ids[i] = it.ID
+		}
+		queue, err := c.Queued(ctx, ids...)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range noFile {
+			found := false
+			for _, q := range queue {
+				if q.ItemID != item.ID {
+					continue
+				}
+				found = true
+				if ok, err := against(item, q.File(), "queued "); !ok {
+					return ev, err
+				}
+				if !slices.Contains(ev.queued, q.Title) {
+					ev.queued = append(ev.queued, q.Title)
+				}
+			}
+			if !found {
+				missing++
+			}
+		}
+	}
+
+	if compared == 0 {
 		ev.missing = true
 		ev.reason = "no existing file"
 		return ev, nil
 	}
-	if withFile < len(parsed.Items) {
-		reasons = append(reasons, fmt.Sprintf("%d of %d episodes missing", len(parsed.Items)-withFile, len(parsed.Items)))
+	if missing > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d of %d episodes missing", missing, len(parsed.Items)))
 	}
 	ev.ok = true
-	ev.repack = len(ev.repacks) == withFile
+	ev.repack = len(ev.repacks) == compared
 	ev.reason = reasons[0]
 	if len(reasons) > 1 {
 		ev.reason += fmt.Sprintf(" (+%d more)", len(reasons)-1)
 	}
 	return ev, nil
+}
+
+// queueWaitReason says what a release whose evaluation found queued downloads is waiting for.
+func queueWaitReason(inst *Instance, ev *evaluation) string {
+	return "waiting: " + inst.Config.Name + " is still downloading " + strings.Join(ev.queued, ", ")
 }
 
 // profileExcluded reports why the rules' quality_profiles leave out the
@@ -391,8 +443,17 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 		c.Status = store.StatusRejected
 		c.DecidedAt = &now
 	}
+	waiting := c.Status == store.StatusHeld && len(ev.queued) > 0
+	if waiting {
+		c.Reason += "; grabbed once " + instName + "'s download of " + strings.Join(ev.queued, ", ") + " lands"
+	}
 	if err := e.store.Insert(ctx, c); err != nil {
 		return nil, err
+	}
+	if waiting {
+		if _, err := e.store.StartQueueWait(ctx, c.GroupKey, now); err != nil {
+			return nil, err
+		}
 	}
 	e.log.Info("release evaluated", "instance", instName, "title", r.Title, "status", c.Status, "reason", c.Reason)
 	// Only releases that join the queue are worth a line; rejections are most of

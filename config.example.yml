@@ -120,6 +120,7 @@ rules:
   # delay_bypass_format_score: 1000
 
   # Give up on held releases still blocked by the download schedule this long after their delay.
+  # Time spent waiting for the *arr's own queued download (see `missing`) doesn't count.
   max_hold: 72h
 
   # Require custom-format-only upgrades to gain at least this many points
@@ -150,5 +151,6 @@ rules:
   remove_after_import: false
 
   # Releases for items with no file: ignore (default; the *arr's own RSS handles them)
-  # | passthrough (push them straight to the *arr).
+  # | passthrough (push them straight to the *arr). With ignore, a release that beats a
+  # first download the *arr is still fetching is held until that download is imported.
   missing: ignore
