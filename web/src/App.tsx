@@ -66,7 +66,7 @@ function when(c: Candidate) {
 // group key); when it runs out the best of them is grabbed and the rest are
 // superseded. The queue draws each such group inside a colored outline.
 // Muted hues that sit with the theme. No reds or oranges: those mean trouble elsewhere in the UI.
-const groupColors = ['#7d9cc9', '#9a8cc9', '#6aa9a4', '#86ad7e', '#c2ab6e', '#6fa8c4', '#ad92b8', '#a4a37c']
+const groupColors = ['#7d9cc9', '#9a8cc9', '#86ad7e', '#74b08a', '#6fa8c4', '#ad92b8']
 
 interface Group {
   key: string
