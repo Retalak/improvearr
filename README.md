@@ -15,7 +15,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 | `repacks_skip_delay` | Grab propers/repacks of the existing file's quality right away. The schedule and playback gate still apply. | `false` | `true` |
 | `delay_bypass_quality` | Releases at or above this quality (or quality group) in the item's profile skip the delay. Ignored for profiles that don't contain it. `""` turns it off in an instance. | unset (off) | `Bluray-1080p` |
 | `delay_bypass_format_score` | Releases with at least this custom format score skip the delay. With `delay_bypass_quality` also set, a release must meet both. `null` turns it off in an instance. | unset (off) | `1000` |
-| `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. `0` = keep forever. | `0` | `72h` |
+| `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. Time spent waiting for the *arr's own download to finish (see `missing`) doesn't count. `0` = keep forever. | `0` | `72h` |
 | `schedule.gate` | What the time windows restrict: `import`, `download` or `both`. | `import` | `both` |
 | `schedule.timezone` | IANA timezone the windows are in. | system local time | `Europe/London` |
 | `schedule.windows` | Allowed time windows, each with `start`/`end` (`HH:MM`) and optional `days` (`mon`…`sun`, default every day). A window whose `end` is before its `start` wraps past midnight. No windows = any time. | none (any time) | `[{days: [sat, sun], start: "22:00", end: "06:00"}]` |
@@ -24,7 +24,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 | `min_format_score_gain` | Require custom-format-only upgrades to gain at least this many points more than the profile's own minimum increment. | `0` | `100` |
 | `download_timeout` | Fail and blocklist downloads that haven't finished in this time. `0` = never. | `24h` | `12h` |
 | `remove_after_import` | Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed. | `false` | `true` |
-| `missing` | What to do with releases for items that have no file yet: `ignore` (leave them to the *arr's own RSS) or `passthrough` (push them straight to the *arr). | `ignore` | `passthrough` |
+| `missing` | What to do with releases for items that have no file yet: `ignore` (leave them to the *arr's own RSS) or `passthrough` (push them straight to the *arr). With `ignore`, if the *arr is already downloading a first file, releases are judged against that download instead: better ones are held until it has been imported, then re-checked against the new file. | `ignore` | `passthrough` |
 
 Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr instance under that instance's own `rules:`. Durations use Go syntax (`90m`, `6h`, `72h`; there is no `d` unit).
 
