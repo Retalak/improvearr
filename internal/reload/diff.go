@@ -47,9 +47,6 @@ func Changes(old, cfg *config.Config) []string {
 	if old.Server.APIKey != cfg.Server.APIKey {
 		add("server.api_key")
 	}
-	if old.Server.Username != cfg.Server.Username || old.Server.Password != cfg.Server.Password {
-		add("server username/password")
-	}
 
 	oi, ni := instances(old), instances(cfg)
 	for _, name := range sortedKeys(ni) {

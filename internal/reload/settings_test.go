@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -172,5 +173,49 @@ func TestDecodeSettingsEntityFillsSavedSecrets(t *testing.T) {
 	bad := `{"api_key":"<secret:prowlarr.api_key>"}` // nothing saved there
 	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(bad), &ic); err == nil {
 		t.Error("an unresolvable placeholder decoded")
+	}
+}
+
+func TestSettingsKeepSecretFiles(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "sonarr_key")
+	if err := os.WriteFile(keyFile, []byte("from-file\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	yml := strings.Replace(baseConfig, "{name: tv, url: http://sonarr, api_key: k}", "{name: tv, url: http://sonarr, api_key_file: "+keyFile+"}", 1)
+	h := newHarness(t, yml)
+	if in, _ := h.eng.Instance("tv"); in.Config.APIKey != "from-file" {
+		t.Fatalf("api key = %q", in.Config.APIKey)
+	}
+	snap, m := settingsDoc(t, h)
+	tv := m["sonarr"].([]any)[0].(map[string]any)
+	if tv["api_key_file"] != keyFile || tv["api_key"] != nil {
+		t.Errorf("sonarr entry in the settings document: %v", tv)
+	}
+	m["rules"].(map[string]any)["delay"] = "2h"
+	if _, err := save(t, h, m, snap.Version); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(h.path); strings.Contains(string(raw), "from-file") || !strings.Contains(string(raw), "api_key_file: "+keyFile) {
+		t.Errorf("config after save:\n%s", raw)
+	}
+
+	// A connection test reads the key from the file too.
+	var ic config.ArrInstance
+	b, _ := json.Marshal(tv)
+	if err := h.r.DecodeSettingsEntity(context.Background(), b, &ic); err != nil || ic.APIKey != "from-file" {
+		t.Errorf("decoded key %q, err %v", ic.APIKey, err)
+	}
+}
+
+func TestRegenerateAPIKeyRefusesKeyFromFile(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte("0123456789abcdef0123456789abcdef"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, strings.Replace(baseConfig, "api_key: key1-0123456789abcdefghijklmnopqrs", "api_key_file: "+keyFile, 1))
+	_, err := h.r.RegenerateAPIKey(context.Background())
+	var invalid *settings.InvalidError
+	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), keyFile) {
+		t.Errorf("err = %v", err)
 	}
 }

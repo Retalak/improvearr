@@ -5,8 +5,11 @@
 server:
   listen: ":7979"
   # api_key: ""     # used by autobrr/webhooks and the UI (32+ characters); unset = generated and saved on first start
-  # username: admin                             # optional login for the UI (recommended)
-  # password: secret
+  # The UI login isn't set here: it is kept in the database, hashed. The UI asks
+  # you to set one up on first start; change it in Settings → Security.
+  #
+  # Any API key or password below can be read from a file instead, such as a Docker
+  # secret: add _file to its name, e.g. api_key_file: /run/secrets/sonarr_api_key
   # url_base: /improvearr                       # serve under a sub path behind a reverse proxy (restart to change)
 
 # Dry run: evaluate and hold releases as usual, but never download, push or

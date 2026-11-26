@@ -18,6 +18,7 @@ const StoredAPIKeyName = "api_key"
 // Where the server API key in use came from (Server.APIKeySource).
 const (
 	APIKeyFromConfig   = "config"
+	APIKeyFromFile     = "file"
 	APIKeyFromEnv      = "env"
 	APIKeyFromDatabase = "database"
 )

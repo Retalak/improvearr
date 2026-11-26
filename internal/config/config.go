@@ -34,6 +34,10 @@ type Config struct {
 	// ActivityLog is the timestamped log of queue, download, import, poll and
 	// error events shown on the Logs page.
 	ActivityLog ActivityLog `yaml:"activity_log" json:"activity_log"`
+
+	// SecretFiles are the files secrets were read from (the *_file
+	// settings), so a change to one can be noticed like a change to the config.
+	SecretFiles []string `yaml:"-" json:"-"`
 }
 
 type ActivityLog struct {
@@ -49,15 +53,13 @@ type Server struct {
 	// for a reverse proxy that forwards that path unchanged. Empty serves at "/".
 	URLBase string `yaml:"url_base" json:"url_base,omitempty"`
 	// APIKey authenticates webhooks and API calls (X-Api-Key header or ?apikey=).
-	APIKey string `yaml:"api_key" json:"-"`
-	// Optional basic auth for the web UI. Strongly recommended if exposed.
-	Username string `yaml:"username" json:"username,omitempty"`
-	Password string `yaml:"password" json:"-"`
+	APIKey     string `yaml:"api_key" json:"-"`
+	APIKeyFile string `yaml:"api_key_file" json:"-"`
 	// APIKeyStored is true when the key is the one saved in the database
 	// (see ResolveAPIKey), because the config and environment gave no valid key.
 	APIKeyStored bool `yaml:"-" json:"-"`
 	// APIKeySource is where the key in use came from: APIKeyFromConfig,
-	// APIKeyFromEnv or APIKeyFromDatabase.
+	// APIKeyFromFile, APIKeyFromEnv or APIKeyFromDatabase.
 	APIKeySource string `yaml:"-" json:"-"`
 	// APIKeyIgnored explains each configured key that was not valid and so
 	// was not used (see CheckAPIKey).
@@ -65,9 +67,10 @@ type Server struct {
 }
 
 type ArrInstance struct {
-	Name   string `yaml:"name" json:"name"`
-	URL    string `yaml:"url" json:"url"`
-	APIKey string `yaml:"api_key" json:"-"`
+	Name       string `yaml:"name" json:"name"`
+	URL        string `yaml:"url" json:"url"`
+	APIKey     string `yaml:"api_key" json:"-"`
+	APIKeyFile string `yaml:"api_key_file" json:"-"`
 	// Mode is how upgrades reach the *arr:
 	//   import (default): improvearr downloads to its own category, then triggers a
 	//          manual import when the rules allow. Lets you turn "Upgrades Allowed"
@@ -92,12 +95,14 @@ type ArrInstance struct {
 }
 
 type DownloadClient struct {
-	Name     string `yaml:"name" json:"name"`
-	Type     string `yaml:"type" json:"type"` // qbittorrent | sabnzbd
-	URL      string `yaml:"url" json:"url"`
-	Username string `yaml:"username" json:"username,omitempty"`
-	Password string `yaml:"password" json:"-"`
-	APIKey   string `yaml:"api_key" json:"-"`
+	Name         string `yaml:"name" json:"name"`
+	Type         string `yaml:"type" json:"type"` // qbittorrent | sabnzbd
+	URL          string `yaml:"url" json:"url"`
+	Username     string `yaml:"username" json:"username,omitempty"`
+	Password     string `yaml:"password" json:"-"`
+	PasswordFile string `yaml:"password_file" json:"-"`
+	APIKey       string `yaml:"api_key" json:"-"`
+	APIKeyFile   string `yaml:"api_key_file" json:"-"`
 	// Category must NOT be one Sonarr/Radarr watch, so they never auto-import it.
 	Category     string        `yaml:"category" json:"category"`
 	PathMappings []PathMapping `yaml:"path_mappings" json:"path_mappings,omitempty"`
@@ -120,13 +125,15 @@ const MinSafeProwlarrInterval = 10 * time.Minute
 type Prowlarr struct {
 	URL        string   `yaml:"url" json:"url"`
 	APIKey     string   `yaml:"api_key" json:"-"`
+	APIKeyFile string   `yaml:"api_key_file" json:"-"`
 	Interval   Duration `yaml:"interval" json:"interval"`
 	IndexerIDs []int    `yaml:"indexer_ids" json:"indexer_ids,omitempty"`
 }
 
 type Tracearr struct {
-	URL    string `yaml:"url" json:"url"`
-	APIKey string `yaml:"api_key" json:"-"`
+	URL        string `yaml:"url" json:"url"`
+	APIKey     string `yaml:"api_key" json:"-"`
+	APIKeyFile string `yaml:"api_key_file" json:"-"`
 	// ServerID optionally restricts playback checks to one media server.
 	ServerID string   `yaml:"server_id" json:"server_id,omitempty"`
 	CacheTTL Duration `yaml:"cache_ttl" json:"cache_ttl"`
@@ -281,10 +288,20 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
-	cfg.Server.APIKey = validAPIKey(&cfg.Server, "server.api_key", cfg.Server.APIKey)
-	if cfg.Server.APIKey != "" {
+	if err := loadSecretFiles(cfg); err != nil {
+		return nil, err
+	}
+	keyField := "server.api_key"
+	if cfg.Server.APIKeyFile != "" {
+		keyField = "server.api_key_file"
+	}
+	cfg.Server.APIKey = validAPIKey(&cfg.Server, keyField, cfg.Server.APIKey)
+	switch {
+	case cfg.Server.APIKey != "" && cfg.Server.APIKeyFile != "":
+		cfg.Server.APIKeySource = APIKeyFromFile
+	case cfg.Server.APIKey != "":
 		cfg.Server.APIKeySource = APIKeyFromConfig
-	} else {
+	default:
 		cfg.Server.APIKey = validAPIKey(&cfg.Server, "IMPROVEARR_API_KEY", os.Getenv("IMPROVEARR_API_KEY"))
 		if cfg.Server.APIKey != "" {
 			cfg.Server.APIKeySource = APIKeyFromEnv
