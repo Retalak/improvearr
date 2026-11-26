@@ -1,0 +1,166 @@
+// Helpers for editing the config document: immutable get/set/delete by path,
+// secret placeholders and client-side validation.
+
+export type Path = (string | number)[]
+export type Obj = Record<string, any>
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function getIn(o: unknown, path: Path): unknown {
+  let cur = o
+  for (const p of path) {
+    if (cur == null || typeof cur !== 'object') return undefined
+    cur = (cur as Obj)[p as string]
+  }
+  return cur
+}
+
+export const has = (o: unknown, path: Path) => {
+  const parent = getIn(o, path.slice(0, -1))
+  return parent != null && typeof parent === 'object' && Object.prototype.hasOwnProperty.call(parent, path[path.length - 1])
+}
+
+// setIn returns a copy of o with value at path, creating maps along the way.
+// An existing key keeps its place, so the saved file keeps its order.
+export function setIn<T>(o: T, path: Path, value: unknown): T {
+  if (path.length === 0) return value as T
+  const [head, ...rest] = path
+  if (Array.isArray(o)) {
+    const out = [...o]
+    out[head as number] = setIn(out[head as number], rest, value)
+    return out as T
+  }
+  const base: Obj = isObj(o) ? o : {}
+  return { ...base, [head]: setIn(base[head as string], rest, value) } as T
+}
+
+// delIn removes the key at path. Maps it leaves empty at path[pruneFrom] or
+// deeper are removed too, so clearing an instance's last rule override drops
+// its `rules:` altogether.
+export function delIn<T>(o: T, path: Path, pruneFrom = Infinity): T {
+  const prune = pruneFrom
+  if (path.length === 0 || o == null || typeof o !== 'object') return o
+  const [head, ...rest] = path
+  if (Array.isArray(o)) {
+    if (rest.length === 0) return o.filter((_, i) => i !== head) as T
+    const out = [...o]
+    out[head as number] = delIn(out[head as number], rest, prune - 1)
+    return out as T
+  }
+  const out: Obj = { ...(o as Obj) }
+  if (rest.length === 0) delete out[head as string]
+  else {
+    const child = delIn(out[head as string], rest, prune - 1)
+    if (prune <= 0 && isObj(child) && Object.keys(child).length === 0) delete out[head as string]
+    else out[head as string] = child
+  }
+  return out as T
+}
+
+export const pathKey = (p: Path) => p.join('.')
+
+// Secrets are sent as "<secret:path>": the server keeps the saved value.
+export const isSecretPlaceholder = (v: unknown) => typeof v === 'string' && v.startsWith('<secret:') && v.endsWith('>')
+
+// Go duration syntax ("90m", "1h30m", "0").
+const durationRe = /^(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|ms|s|m|h))+)$/
+export const validDuration = (s: string) => durationRe.test(s.trim())
+
+// durationMs parses a Go duration; NaN if it isn't one.
+export function durationMs(s: unknown): number {
+  if (typeof s === 'number') return s === 0 ? 0 : NaN
+  if (typeof s !== 'string' || !validDuration(s)) return NaN
+  const units: Record<string, number> = { ns: 1e-6, us: 1e-3, µs: 1e-3, ms: 1, s: 1e3, m: 6e4, h: 3.6e6 }
+  let ms = 0
+  for (const m of s.trim().matchAll(/([0-9.]+)(ns|us|µs|ms|s|m|h)/g)) ms += parseFloat(m[1]) * units[m[2]]
+  return ms
+}
+
+export type Errors = Record<string, string>
+
+const kinds = ['sonarr', 'radarr'] as const
+
+// validate catches the mistakes the server would reject, so they can be
+// shown next to the field. The server validates everything again.
+export function validate(doc: Obj): Errors {
+  const errs: Errors = {}
+  const req = (path: Path, what: string) => {
+    const v = getIn(doc, path)
+    if (v == null || String(v).trim() === '') errs[pathKey(path)] = `${what} is required`
+  }
+  const dur = (path: Path) => {
+    const v = getIn(doc, path)
+    if (v != null && v !== '' && !validDuration(String(v)))
+      errs[pathKey(path)] = 'Use a duration such as 90m, 6h or 1h30m (no d unit)'
+  }
+
+  dur(['tick_interval'])
+  const names = new Map<string, number>()
+  for (const kind of kinds) {
+    const list = (doc[kind] as Obj[] | undefined) ?? []
+    list.forEach((inst, i) => {
+      req([kind, i, 'name'], 'Name')
+      req([kind, i, 'url'], 'URL')
+      req([kind, i, 'api_key'], 'API key')
+      const n = String(inst?.name ?? '').trim()
+      if (n) names.set(n, (names.get(n) ?? 0) + 1)
+      rulesErrors(inst?.rules, [kind, i, 'rules'], errs)
+    })
+  }
+  for (const kind of kinds)
+    ((doc[kind] as Obj[] | undefined) ?? []).forEach((inst, i) => {
+      if ((names.get(String(inst?.name ?? '').trim()) ?? 0) > 1)
+        errs[pathKey([kind, i, 'name'])] = 'Another Sonarr/Radarr instance has this name'
+    })
+
+  const clientNames = new Map<string, number>()
+  const clients = (doc.download_clients as Obj[] | undefined) ?? []
+  clients.forEach((c, i) => {
+    req(['download_clients', i, 'name'], 'Name')
+    req(['download_clients', i, 'url'], 'URL')
+    const n = String(c?.name ?? '').trim()
+    if (n) clientNames.set(n, (clientNames.get(n) ?? 0) + 1)
+    ;((c?.path_mappings as Obj[] | undefined) ?? []).forEach((_, j) => {
+      req(['download_clients', i, 'path_mappings', j, 'from'], 'From')
+      req(['download_clients', i, 'path_mappings', j, 'to'], 'To')
+    })
+  })
+  clients.forEach((c, i) => {
+    if ((clientNames.get(String(c?.name ?? '').trim()) ?? 0) > 1)
+      errs[pathKey(['download_clients', i, 'name'])] = 'Another download client has this name'
+  })
+  const importInstances = kinds.flatMap((k) => ((doc[k] as Obj[] | undefined) ?? []).filter((i) => (i?.mode ?? 'import') === 'import'))
+  if (importInstances.length > 0 && clients.length === 0)
+    errs['download_clients'] = 'Instances in import mode need at least one download client'
+
+  if (doc.prowlarr != null) {
+    req(['prowlarr', 'url'], 'URL')
+    req(['prowlarr', 'api_key'], 'API key')
+    dur(['prowlarr', 'interval'])
+  }
+  if (doc.tracearr != null) {
+    req(['tracearr', 'url'], 'URL')
+    req(['tracearr', 'api_key'], 'API key')
+    dur(['tracearr', 'cache_ttl'])
+  }
+  rulesErrors(doc.rules, ['rules'], errs)
+  return errs
+}
+
+function rulesErrors(rules: unknown, base: Path, errs: Errors) {
+  if (!isObj(rules)) return
+  for (const k of ['delay', 'max_hold', 'download_timeout']) {
+    const v = rules[k]
+    if (v != null && v !== '' && !validDuration(String(v)))
+      errs[pathKey([...base, k])] = 'Use a duration such as 90m, 6h or 1h30m (no d unit)'
+  }
+  const f = rules.delay_factor
+  if (f != null && (typeof f !== 'number' || f < 0.01 || f > 10)) errs[pathKey([...base, 'delay_factor'])] = 'Between 0.01 and 10'
+  const windows = getIn(rules, ['schedule', 'windows'])
+  if (Array.isArray(windows))
+    windows.forEach((w: Obj, i) => {
+      for (const k of ['start', 'end'])
+        if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(w?.[k] ?? '')))
+          errs[pathKey([...base, 'schedule', 'windows', i, k])] = 'HH:MM'
+    })
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/settings"
 	"github.com/Retalak/improvearr/internal/sources"
 	"github.com/Retalak/improvearr/internal/store"
 )
@@ -35,7 +36,21 @@ type Server struct {
 	done    chan struct{} // closed by Close, ends log streams
 
 	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
+	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
 }
+
+// Settings reads and saves config.yml for the Settings page, and manages
+// the API key. *reload.Reloader implements it.
+type Settings interface {
+	Settings(ctx context.Context) (*settings.Snapshot, error)
+	SaveSettings(ctx context.Context, doc []byte, version string) (*settings.Result, error)
+	RegenerateAPIKey(ctx context.Context) (string, error)
+	DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error
+}
+
+// SetSettings lets the Settings page edit the config through st. Call it
+// before serving.
+func (s *Server) SetSettings(st Settings) { s.settings = st }
 
 func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
 	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
@@ -66,6 +81,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/candidates/{id}/force", s.forceCandidate)
 	mux.HandleFunc("POST /api/v1/candidates/{id}/reject", s.rejectCandidate)
 	mux.HandleFunc("GET /api/v1/config", s.getConfig)
+	mux.HandleFunc("GET /api/v1/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/v1/settings", s.putSettings)
+	mux.HandleFunc("GET /api/v1/settings/apikey", s.getAPIKey)
+	mux.HandleFunc("POST /api/v1/settings/apikey/regenerate", s.regenerateAPIKey)
+	mux.HandleFunc("POST /api/v1/settings/test", s.testConnection)
+	mux.HandleFunc("POST /api/v1/settings/profiles", s.listProfiles)
 	mux.HandleFunc("GET /api/v1/logs", s.getLogs)
 	mux.HandleFunc("GET /api/v1/logs/stream", s.streamLogs)
 
@@ -256,6 +277,84 @@ func (s *Server) rejectCandidate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
 	// Secrets are tagged json:"-" in the config types, so this is safe to expose.
 	writeJSON(w, 200, s.cfg.Load())
+}
+
+var errNoSettings = errors.New("settings can't be edited in this build")
+
+// settingsErr maps a settings error to its status: 409 when the file changed
+// underneath the page, 400 for settings that were rejected, 500 otherwise.
+func settingsErr(w http.ResponseWriter, err error) {
+	var invalid *settings.InvalidError
+	switch {
+	case errors.Is(err, settings.ErrConflict):
+		writeErr(w, http.StatusConflict, err)
+	case errors.As(err, &invalid):
+		writeErr(w, http.StatusBadRequest, err)
+	default:
+		writeErr(w, http.StatusInternalServerError, err)
+	}
+}
+
+// getSettings returns config.yml for the Settings page, secrets masked.
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	if s.settings == nil {
+		writeErr(w, http.StatusNotImplemented, errNoSettings)
+		return
+	}
+	snap, err := s.settings.Settings(r.Context())
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, snap)
+}
+
+// putSettings saves the edited settings ({"version": …, "config": {…}}) to
+// config.yml and applies them.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	if s.settings == nil {
+		writeErr(w, http.StatusNotImplemented, errNoSettings)
+		return
+	}
+	var req struct {
+		Version string          `json:"version"`
+		Config  json.RawMessage `json:"config"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if len(req.Config) == 0 || req.Config[0] != '{' {
+		writeErr(w, 400, errors.New(`"config" must be an object`))
+		return
+	}
+	res, err := s.settings.SaveSettings(r.Context(), req.Config, req.Version)
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+// getAPIKey returns the API key in use, for the Settings page's reveal button.
+func (s *Server) getAPIKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]string{"key": s.cfg.Load().Server.APIKey})
+}
+
+// regenerateAPIKey replaces the API key saved in the database and returns the new one.
+func (s *Server) regenerateAPIKey(w http.ResponseWriter, r *http.Request) {
+	if s.settings == nil {
+		writeErr(w, http.StatusNotImplemented, errNoSettings)
+		return
+	}
+	k, err := s.settings.RegenerateAPIKey(r.Context())
+	if err != nil {
+		settingsErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]string{"key": k})
 }
 
 // submitTo submits a release to one named instance, or to every instance of a kind.
