@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func (m memState) SetTime(_ context.Context, k string, t time.Time) error {
 	m[k] = t
 	return nil
 }
+
+// memState only keeps times; saved sync results are dropped.
+func (m memState) GetString(context.Context, string) (string, bool, error) { return "", false, nil }
+func (m memState) SetString(context.Context, string, string) error         { return nil }
 
 func TestFirstWait(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
@@ -102,5 +107,72 @@ func TestRunRemembersLastPollAcrossRestarts(t *testing.T) {
 	run(200 * time.Millisecond)
 	if n := hits.Load(); n != 2 {
 		t.Fatalf("restart after interval: %d polls, want 2", n)
+	}
+}
+
+// The sync status records the last poll's counts and the next due time, and a
+// restart restores the last poll from the store.
+func TestSyncStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// One release outside the TV/movie categories: counted, but not new.
+		_, _ = w.Write([]byte(`[{"guid":"a","title":"Some.Book","categories":[{"id":7000}]}]`))
+	}))
+	defer srv.Close()
+	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Prowlarr{URL: srv.URL, Interval: config.Duration(time.Hour)}
+
+	p := NewProwlarr(cfg, nil, st, log, nil)
+	if s := p.Sync(); !s.Last.IsZero() || s.Result != nil {
+		t.Fatalf("before running: %+v", s)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	p.Run(ctx)
+	cancel()
+	s := p.Sync()
+	if s.Last.IsZero() || s.Running {
+		t.Fatalf("after a poll: %+v", s)
+	}
+	if want := (SyncResult{Releases: 1}); s.Result == nil || *s.Result != want {
+		t.Fatalf("result = %+v, want %+v", s.Result, want)
+	}
+	if got := s.Next.Sub(s.Last); got != time.Hour {
+		t.Fatalf("next - last = %v, want 1h", got)
+	}
+
+	// A restart within the interval does not poll, but knows the last one.
+	p2 := NewProwlarr(cfg, nil, st, log, nil)
+	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	p2.Run(ctx)
+	cancel()
+	s2 := p2.Sync()
+	if !s2.Last.Equal(s.Last) || s2.Result == nil || *s2.Result != *s.Result || s2.Next.Sub(s.Next).Abs() > time.Second {
+		t.Fatalf("after restart: %+v, want %+v", s2, s)
+	}
+}
+
+func TestPing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/system/status" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		if r.Header.Get("X-Api-Key") != "good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := NewProwlarr(config.Prowlarr{URL: srv.URL, APIKey: "good"}, nil, nil, log, nil).Ping(context.Background()); err != nil {
+		t.Fatalf("good key: %v", err)
+	}
+	err := NewProwlarr(config.Prowlarr{URL: srv.URL, APIKey: "bad"}, nil, nil, log, nil).Ping(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "login failed") {
+		t.Fatalf("bad key: %v", err)
 	}
 }

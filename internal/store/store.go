@@ -189,14 +189,31 @@ func migrate(db *sql.DB) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// GetTime returns a timestamp saved with SetTime, and false if none is saved.
-func (s *Store) GetTime(ctx context.Context, key string) (time.Time, bool, error) {
+// GetString returns a value saved with SetString, and false if none is saved.
+func (s *Store) GetString(ctx context.Context, key string) (string, bool, error) {
 	var v string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM state WHERE key=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, false, nil
+		return "", false, nil
 	}
 	if err != nil {
+		return "", false, err
+	}
+	return v, true, nil
+}
+
+// SetString saves a value under key, replacing any earlier one.
+func (s *Store) SetString(ctx context.Context, key, v string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		key, v)
+	return err
+}
+
+// GetTime returns a timestamp saved with SetTime, and false if none is saved.
+func (s *Store) GetTime(ctx context.Context, key string) (time.Time, bool, error) {
+	v, ok, err := s.GetString(ctx, key)
+	if err != nil || !ok {
 		return time.Time{}, false, err
 	}
 	t, err := time.Parse(time.RFC3339Nano, v)
@@ -208,10 +225,7 @@ func (s *Store) GetTime(ctx context.Context, key string) (time.Time, bool, error
 
 // SetTime saves a timestamp under key, replacing any earlier one.
 func (s *Store) SetTime(ctx context.Context, key string, t time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		key, t.UTC().Format(time.RFC3339Nano))
-	return err
+	return s.SetString(ctx, key, t.UTC().Format(time.RFC3339Nano))
 }
 
 // ErrDuplicate is returned when the same release was already recorded for an instance.
