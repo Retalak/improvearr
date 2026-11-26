@@ -174,8 +174,6 @@ The web UI login is kept in improvearr's database, not in `config.yml`. The user
 docker exec improvearr improvearr reset-login   # in Docker
 ```
 
-**Upgrading.** If `config.yml` still has the old `server.username` and `server.password`, improvearr moves them into the database on start-up (hashed) and removes them from the file and from `config.yml.bak`. If a login is already set up in the database, the old settings are just removed.
-
 Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
 
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.

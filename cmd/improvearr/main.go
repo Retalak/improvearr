@@ -72,9 +72,6 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if out := moveLegacyLogin(context.Background(), log, act, login, cfg, cfgPath); out != nil {
-		raw = out
-	}
 
 	builder := reload.NewBuilder()
 	set, err := builder.Build(cfg)
