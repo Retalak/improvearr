@@ -44,10 +44,13 @@ function relative(s: string) {
   return m < 60 ? `in ${m}m` : `in ${Math.floor(m / 60)}h ${m % 60}m`
 }
 
+// Hover text for a hold timer the delay_factor rule scaled, e.g. "Delay factor: 0.5".
+const factorHint = (c: Candidate) => (c.delayFactor ? `Delay factor: ${c.delayFactor}` : undefined)
+
 function when(c: Candidate) {
   switch (c.status) {
     case 'held':
-      return relative(c.holdUntil)
+      return <span title={factorHint(c)}>{relative(c.holdUntil)}</span>
     case 'downloading':
       return (
         <div className="progress" title={`${Math.round(c.progress * 100)}%`}>
@@ -114,6 +117,7 @@ function GroupHead({ g }: { g: Group }) {
   const timer = timed.length ? timed : g.rows
   const start = Math.min(...timer.map((c) => new Date(c.firstSeen).getTime()))
   const due = timer[0].holdUntil
+  const factor = factorHint(timer[0])
   const end = new Date(due).getTime()
   const elapsed = end > start ? Math.min(1, Math.max(0, (Date.now() - start) / (end - start))) : 1
   return (
@@ -130,7 +134,9 @@ function GroupHead({ g }: { g: Group }) {
             <strong>{first.mediaTitle || '—'}</strong> {first.itemLabel}
             <span className="sub">{g.rows.length} releases</span>
           </span>
-          <span className="group-due">{relative(due)}</span>
+          <span className="group-due" title={factor}>
+            {relative(due)}
+          </span>
         </div>
         {!passthrough && (
           <div className="group-track" title={`${Math.round(elapsed * 100)}% of the delay elapsed`}>

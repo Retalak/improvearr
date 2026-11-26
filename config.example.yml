@@ -103,6 +103,14 @@ rules:
   # Better releases that arrive during the hold replace it; the best one is downloaded.
   delay: 6h
 
+  # Scale the delay by the existing file's quality. A file in the profile's top enabled
+  # quality (or quality group) waits the full delay, one in the bottom enabled quality waits
+  # delay × delay_factor, and those in between are spaced evenly (rounded down to the minute).
+  # Only enabled items count; a file in a disabled quality counts as the bottom. Above 1,
+  # lower qualities wait longer. 0.01 to 10; default 1 (off).
+  # e.g. delay: 3h, delay_factor: 0.5 with WEB 1080p / 720p / 480p groups: 3h / 2h 15m / 1h 30m.
+  # delay_factor: 0.5
+
   # Grab propers/repacks of the existing file's quality without waiting for the delay.
   # The schedule and playback gate still apply, and other releases for the item keep
   # their own delay. Default false.

@@ -136,3 +136,38 @@ sonarr:
 		t.Fatal("blank quality_profiles entry should fail")
 	}
 }
+
+func TestDelayFactor(t *testing.T) {
+	load := func(s string) (*Config, error) {
+		p := filepath.Join(t.TempDir(), "c.yml")
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	cfg, err := load(`rules: {delay_factor: 0.5}
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, rules: {delay_factor: 1}}
+radarr: [{name: r, url: http://r, api_key: k, mode: push, rules: {delay_factor: 2.5}}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sonarr[0].Rules.DelayFactor != 0.5 || cfg.Sonarr[1].Rules.DelayFactor != 1 || cfg.Radarr[0].Rules.DelayFactor != 2.5 {
+		t.Fatalf("delay_factor global/override: %+v %+v %+v", cfg.Sonarr[0].Rules, cfg.Sonarr[1].Rules, cfg.Radarr[0].Rules)
+	}
+	if cfg, err := load(`sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err != nil || cfg.Sonarr[0].Rules.DelayFactor != 1 {
+		t.Fatalf("delay_factor should default to 1: %v %+v", err, cfg)
+	}
+	for _, bad := range []string{"0", "-1", "0.009", "10.5"} {
+		if _, err := load(`rules: {delay_factor: ` + bad + `}
+sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err == nil {
+			t.Errorf("delay_factor %s should fail", bad)
+		}
+	}
+	for _, ok := range []string{"0.01", "10"} {
+		if _, err := load(`sonarr: [{name: a, url: http://a, api_key: k, mode: push, rules: {delay_factor: ` + ok + `}}]`); err != nil {
+			t.Errorf("delay_factor %s should be allowed: %v", ok, err)
+		}
+	}
+}
