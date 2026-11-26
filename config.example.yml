@@ -34,11 +34,11 @@ download_clients:
     username: admin
     password: "<password>"
     category: improvearr
-    # Translate paths as qBittorrent reports them into paths Sonarr/Radarr see.
+    # Translate paths as qBittorrent reports them into paths Sonarr/Radarr see (needed for API calls).
     # Not needed if every container mounts the downloads at the same path.
-    path_mappings:
-      - from: /downloads
-        to: /data/downloads
+    # path_mappings:
+      # - from: /downloads
+      #   to: /data/downloads
       # - from: /downloads
       #   to: /movies-dl
       #   instance: radarr     # optional: mapping only for one *arr instance
@@ -67,8 +67,8 @@ radarr:
   - name: radarr
     url: http://radarr:7878
     api_key: "<radarr api key>"
-    rules:
-      delay: 24h              # movies: wait a day for better encodes
+    # rules:
+    #   delay: 6h              # movies: wait a day for better encodes
 
 # Poll Prowlarr for new releases (an RSS-style sync across your indexers).
 prowlarr:
@@ -101,7 +101,7 @@ rules:
 
   # Hold a qualifying upgrade this long, starting from the first qualifying release for that item.
   # Better releases that arrive during the hold replace it; the best one is downloaded.
-  delay: 6h
+  delay: 3h
 
   # Scale the delay by the existing file's quality. A file in the profile's top enabled
   # quality (or quality group) waits the full delay, one in the bottom enabled quality waits
@@ -136,15 +136,15 @@ rules:
   min_format_score_gain: 0
 
   # Time windows (end before start wraps past midnight).
-  schedule:
-    gate: import              # what the windows restrict: import (default) | download | both
-    timezone: Europe/London
-    windows:
-      - start: "01:00"
-        end: "08:00"
-      - days: [sat, sun]
-        start: "10:00"
-        end: "12:00"
+  # schedule:
+  #   gate: import              # what the windows restrict: import (default) | download | both
+  #   timezone: Europe/London
+  #   windows:
+  #     - start: "01:00"
+  #       end: "08:00"
+  #     - days: [sat, sun]
+  #       start: "10:00"
+  #       end: "12:00"
 
   # Don't import (or push) while someone is watching. scope: item | series | any
   playback:
@@ -157,7 +157,7 @@ rules:
   # What to do with a torrent that reaches download_timeout: delete (default; remove
   # and blocklist) | delete_if_empty (only if nothing has downloaded; otherwise keep
   # waiting) | none (keep waiting). Usenet downloads are always removed.
-  torrent_timeout_action: delete
+  torrent_timeout_action: delete_if_empty   # avoid hnr
 
   # Remove torrents from the client after import (default false: keep seeding;
   # the library copy is a hardlink when Sonarr/Radarr's "Use Hardlinks" is on).
