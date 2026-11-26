@@ -318,7 +318,6 @@ var clockTime = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
 // secretPaths are the fields that hold secrets. "*" matches any list index.
 var secretPaths = [][]string{
 	{"server", "api_key"},
-	{"server", "password"},
 	{"sonarr", "*", "api_key"},
 	{"radarr", "*", "api_key"},
 	{"download_clients", "*", "password"},

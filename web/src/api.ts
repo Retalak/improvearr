@@ -18,8 +18,8 @@ export const setApiKey = (k: string) => {
 // server.url_base, e.g. "/improvearr" behind a reverse proxy; "" at the root.
 export const urlBase = window.__IMPROVEARR__?.urlBase ?? ''
 
-// login is true when the UI is behind improvearr's login form (server.username
-// is set), so the page offers to sign out.
+// login is true when the UI is behind improvearr's login form (a login is
+// set up in Settings → Security), so the page offers to sign out.
 export const login = window.__IMPROVEARR__?.login ?? false
 
 // apiURL turns an absolute API path such as "/api/v1/status" into one under urlBase.
@@ -135,7 +135,7 @@ export interface SettingsSnapshot {
   path: string
   config: ConfigDoc
   restart: string[]
-  apiKey: { source: 'config' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
+  apiKey: { source: 'config' | 'file' | 'env' | 'database' | ''; regenerable: boolean; ignored?: string[] }
 }
 
 // What a connection test or profile list is for: an instance, download client, Prowlarr or Tracearr.
@@ -149,6 +149,17 @@ export interface TestResult {
 export interface Profile {
   id: number
   name: string
+}
+
+// The web UI login, kept in improvearr's database: unset until it is set
+// up (or turned off) on the setup page.
+export type LoginMode = 'unset' | 'enabled' | 'disabled'
+
+export interface LoginChange {
+  current_username?: string
+  current_password?: string
+  username: string
+  password: string
 }
 
 export interface SaveResult {
@@ -168,6 +179,10 @@ export const api = {
     req<SaveResult>('PUT', '/api/v1/settings', { version, config }),
   apiKey: () => req<{ key: string }>('GET', '/api/v1/settings/apikey'),
   regenerateApiKey: () => req<{ key: string }>('POST', '/api/v1/settings/apikey/regenerate'),
+  loginState: () => req<{ mode: LoginMode }>('GET', '/api/v1/settings/login'),
+  setLogin: (body: LoginChange) => req<{ mode: LoginMode }>('PUT', '/api/v1/settings/login', body),
+  disableLogin: (current: { current_username: string; current_password: string }) =>
+    req<{ mode: LoginMode }>('POST', '/api/v1/settings/login/disable', current),
   // Both take an entry as it is in the Settings form, saved or not.
   testConnection: (type: EntityType, config: unknown) => req<TestResult>('POST', '/api/v1/settings/test', { type, config }),
   profiles: (type: 'sonarr' | 'radarr', config: unknown) =>

@@ -149,21 +149,73 @@ Open http://localhost:7979. The UI has these tabs:
 
 autobrr, webhooks and the UI authenticate with improvearr's API key (the `X-Api-Key` header or `?apikey=`). improvearr uses the first valid key it finds:
 
-1. `server.api_key` in the config,
+1. `server.api_key` in the config, or the file named by `server.api_key_file` (see [Keeping secrets out of the config file](#keeping-secrets-out-of-the-config-file)),
 2. the `IMPROVEARR_API_KEY` environment variable,
 3. the key saved in the database.
 
 If neither the config nor the environment gives a valid key, improvearr generates one on first start-up, saves it in the database and keeps using it after restarts. It's 32 lowercase hex characters, the same format as Sonarr and Radarr keys. The key itself is never written to the log; start-up only notes that one was generated (`no valid server.api_key configured; generated one …`) or that the saved one is in use (`using the API key saved in the database`). Copy it from *Settings → Security* into autobrr.
 
-*Settings → Security* shows where the key comes from, and can reveal or copy it. When it's the key saved in the database, **Regenerate** replaces it with a new one straight away (update autobrr and webhooks afterwards; other open UI tabs need a reload). A key set in `server.api_key` or `IMPROVEARR_API_KEY` can't be regenerated there: change it where it's set.
+*Settings → Security* shows where the key comes from, and can reveal or copy it. When it's the key saved in the database, **Regenerate** replaces it with a new one straight away (update autobrr and webhooks afterwards; other open UI tabs need a reload). A key set in `server.api_key`, `server.api_key_file` or `IMPROVEARR_API_KEY` can't be regenerated there: change it where it's set.
 
 A key is not valid if it's shorter than 32 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
 
 ### UI login
 
-Set `server.username` and `server.password` to put the UI behind a login page. Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+The web UI login is kept in improvearr's database, not in `config.yml`. The username and password are stored together as one bcrypt hash, so neither can be read back from the database, not even the username.
+
+**First start.** Until a login is set up, the UI shows a setup page instead of the app. Choose a username and password there and you're signed in. Or tick the box and choose **Continue without a login**. That's only safe if improvearr is protected another way, such as a reverse proxy that asks for its own login, or a network only you can reach: without a login, anyone who can reach improvearr can change its settings and read its API key. While no login is set up, the UI isn't served at all. The API still needs the API key.
+
+**Changing it.** *Settings → Security → Login* changes the username and password, turns the login off, or sets one up again. Changing or turning off the login needs the current username and password. A change takes effect at once and signs every other browser out.
+
+**Forgotten login.** Remove it from the database, then restart improvearr and set up a new one in the UI:
+
+```bash
+./bin/improvearr reset-login -config config.yml
+docker exec improvearr improvearr reset-login   # in Docker
+```
+
+Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
 
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
+
+### Keeping secrets out of the config file
+
+Every API key and password in the config can be read from a file instead: add `_file` to the setting's name and give the file's path. This works with Docker and Compose secrets, Kubernetes Secret volumes and systemd credentials, and keeps the secrets out of `config.yml`, its `.bak` copy and anything you share it with.
+
+| Setting | Read from a file with |
+|---|---|
+| `server.api_key` | `api_key_file` |
+| `sonarr[].api_key`, `radarr[].api_key` | `api_key_file` |
+| `download_clients[].password`, `download_clients[].api_key` | `password_file`, `api_key_file` |
+| `prowlarr.api_key`, `tracearr.api_key` | `api_key_file` |
+
+```yaml
+sonarr:
+  - name: sonarr
+    url: http://sonarr:8989
+    api_key_file: /run/secrets/sonarr_api_key
+```
+
+```yaml
+# docker-compose.yml
+services:
+  improvearr:
+    secrets: [sonarr_api_key, radarr_api_key, qbittorrent_password]
+secrets:
+  sonarr_api_key:
+    file: ./secrets/sonarr_api_key
+  radarr_api_key:
+    file: ./secrets/radarr_api_key
+  qbittorrent_password:
+    file: ./secrets/qbittorrent_password
+```
+
+- The file holds just the value. Whitespace around it, such as the trailing newline most editors add, is ignored.
+- A relative path is relative to improvearr's working directory (`/config` in Docker), like `database`.
+- A setting and its `_file` can't both be set. A missing, unreadable or empty file is an error, so the config isn't loaded (on a reload, the running settings are kept).
+- The files are watched along with `config.yml`. When one changes, such as a rotated secret, improvearr reloads.
+- The Settings page shows these secrets as *Read from &lt;path&gt;*. You change them in the file, not in the page, and saving the page leaves the `_file` settings as they are.
+- Keep the files readable only by the user improvearr runs as (`chmod 400`).
 
 ### Reverse proxy
 
@@ -207,7 +259,7 @@ The **Settings** page edits `config.yml` and applies the change at once, the sam
 
 - Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
 - The previous version of the file is saved as `config.yml.bak` next to it.
-- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one.
+- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
 - **Test connection** (on each Sonarr/Radarr instance, download client, Prowlarr and Tracearr) connects with the settings as they are in the form, before you save, using the saved secret for any you haven't retyped. For Sonarr/Radarr it also checks that the app at that address is the right one. The Prowlarr test only calls Prowlarr's status endpoint, so no indexer is queried.
 - The **Quality profiles** rule lists each instance's quality profiles to add with one click (the global rules list every instance's). Names that match no profile are flagged.
 - Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.
@@ -218,7 +270,7 @@ Applied without a restart:
 - adding, removing or changing Sonarr/Radarr instances and download clients. Clients whose settings didn't change are kept, along with their logins and caches.
 - `prowlarr`. The poller restarts but doesn't poll straight away: it waits out the rest of the interval since the last poll, like it does after a restart.
 - `tracearr`, `tick_interval` and `activity_log` (a new `file` gets the entries from then on; the old file stays where it is).
-- `server.api_key`, `server.username` and `server.password`. Open UI tabs need a reload after the API key changes, and autobrr needs the new key. Changing any of the three signs everyone out of the UI.
+- `server.api_key` (and `server.api_key_file`, including the file's content). Open UI tabs need a reload after the API key changes, and autobrr needs the new key. Changing it signs everyone out of the UI.
 
 Need a restart: `database`, `server.listen` and `server.url_base`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
 
@@ -285,7 +337,8 @@ internal/engine/       evaluation, hold/delay, download → import lifecycle, ga
 internal/sources/      Prowlarr poller
 internal/tracearr/     Tracearr public API client
 internal/store/        SQLite (pure Go, no CGO): releases, upgrade history, blocklist
-internal/api/          REST API, autobrr endpoints, embedded UI
+internal/api/          REST API, autobrr endpoints, embedded UI, login and setup pages
+internal/auth/         web UI login, stored hashed in the database
 web/                   React + Vite UI (built into internal/web/dist)
 ```
 

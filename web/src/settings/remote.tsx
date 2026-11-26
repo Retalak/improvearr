@@ -59,9 +59,9 @@ export type ProfileState = { loading: true } | { loading: false; profiles?: Prof
 
 // Lists are cached for the page's lifetime, per instance address and key.
 const cache = new Map<string, Promise<Profile[]>>()
-const cacheKey = (s: ProfileSource) => JSON.stringify([s.kind, s.config.url, s.config.api_key])
+const cacheKey = (s: ProfileSource) => JSON.stringify([s.kind, s.config.url, s.config.api_key, s.config.api_key_file])
 
-export const canList = (s: ProfileSource) => !!String(s.config.url ?? '').trim() && !!s.config.api_key
+export const canList = (s: ProfileSource) => !!String(s.config.url ?? '').trim() && (!!s.config.api_key || !!String(s.config.api_key_file ?? '').trim())
 
 // useProfiles fetches each source's quality profiles. reload drops the cache.
 export function useProfiles(sources: ProfileSource[]) {

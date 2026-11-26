@@ -62,6 +62,14 @@ export const pathKey = (p: Path) => p.join('.')
 // Secrets are sent as "<secret:path>": the server keeps the saved value.
 export const isSecretPlaceholder = (v: unknown) => typeof v === 'string' && v.startsWith('<secret:') && v.endsWith('>')
 
+// secretFile is the file a secret field is read from (its *_file setting), or "".
+export function secretFile(doc: unknown, path: Path): string {
+  const last = path[path.length - 1]
+  const v = getIn(doc as Obj, [...path.slice(0, -1), `${String(last)}_file`])
+  return typeof v === 'string' ? v.trim() : ''
+}
+export const hasSecretFile = (doc: unknown, path: Path) => secretFile(doc, path) !== ''
+
 // Go duration syntax ("90m", "1h30m", "0").
 const durationRe = /^(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|ms|s|m|h))+)$/
 export const validDuration = (s: string) => durationRe.test(s.trim())
@@ -88,6 +96,10 @@ export function validate(doc: Obj): Errors {
     const v = getIn(doc, path)
     if (v == null || String(v).trim() === '') errs[pathKey(path)] = `${what} is required`
   }
+  // A secret can come from a file instead (its *_file setting).
+  const reqSecret = (path: Path, what: string) => {
+    if (!hasSecretFile(doc, path)) req(path, what)
+  }
   const dur = (path: Path) => {
     const v = getIn(doc, path)
     if (v != null && v !== '' && !validDuration(String(v)))
@@ -101,7 +113,7 @@ export function validate(doc: Obj): Errors {
     list.forEach((inst, i) => {
       req([kind, i, 'name'], 'Name')
       req([kind, i, 'url'], 'URL')
-      req([kind, i, 'api_key'], 'API key')
+      reqSecret([kind, i, 'api_key'], 'API key')
       const n = String(inst?.name ?? '').trim()
       if (n) names.set(n, (names.get(n) ?? 0) + 1)
       rulesErrors(inst?.rules, [kind, i, 'rules'], errs)
@@ -135,12 +147,12 @@ export function validate(doc: Obj): Errors {
 
   if (doc.prowlarr != null) {
     req(['prowlarr', 'url'], 'URL')
-    req(['prowlarr', 'api_key'], 'API key')
+    reqSecret(['prowlarr', 'api_key'], 'API key')
     dur(['prowlarr', 'interval'])
   }
   if (doc.tracearr != null) {
     req(['tracearr', 'url'], 'URL')
-    req(['tracearr', 'api_key'], 'API key')
+    reqSecret(['tracearr', 'api_key'], 'API key')
     dur(['tracearr', 'cache_ttl'])
   }
   rulesErrors(doc.rules, ['rules'], errs)

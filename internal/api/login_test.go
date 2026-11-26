@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,24 +12,55 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/Retalak/improvearr/internal/auth"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
 )
 
-func newLoginServer(t *testing.T, base string) (*Server, http.Handler) {
+// memStore is an in-memory auth.Store.
+type memStore map[string]string
+
+func (m memStore) GetString(_ context.Context, k string) (string, bool, error) {
+	v, ok := m[k]
+	return v, ok, nil
+}
+
+func (m memStore) SetString(_ context.Context, k, v string) error {
+	m[k] = v
+	return nil
+}
+
+// newAuthServer is a server with an empty login database: the login is not set up.
+func newAuthServer(t *testing.T, base string) (*Server, http.Handler) {
 	t.Helper()
+	auth.HashCost = bcrypt.MinCost
+	m, err := auth.Load(context.Background(), memStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{}
 	cfg.Server.APIKey = "key"
 	cfg.Server.URLBase = base
-	cfg.Server.Username = "admin"
-	cfg.Server.Password = "secret"
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ui := fstest.MapFS{
 		"index.html": {Data: []byte(`<html><head></head></html>`)},
 		"logo.svg":   {Data: []byte("<svg/>")},
 	}
 	s := New(cfg, engine.New(nil, nil, nil, nil, log), nil, nil, ui, log, "1.2.3")
+	s.SetLogin(m)
 	return s, s.Handler()
+}
+
+// newLoginServer is a server with the login admin / secret.
+func newLoginServer(t *testing.T, base string) (*Server, http.Handler) {
+	t.Helper()
+	s, h := newAuthServer(t, base)
+	if err := s.login.Set(context.Background(), "admin", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	return s, h
 }
 
 func postLogin(h http.Handler, path, user, pass, next string) *httptest.ResponseRecorder {
@@ -134,11 +166,18 @@ func TestLoginDoesNotRedirectOffSite(t *testing.T) {
 func TestSessionEndsWhenCredentialsChange(t *testing.T) {
 	s, h := newLoginServer(t, "")
 	c := sessionFrom(t, postLogin(h, "/login", "admin", "secret", "/"))
-	cfg := *s.cfg.Load()
-	cfg.Server.Password = "changed"
-	s.SetConfig(&cfg)
+	if err := s.login.Set(context.Background(), "admin", "changed"); err != nil {
+		t.Fatal(err)
+	}
 	if rec := getWith(h, "/", c); rec.Code != 401 {
 		t.Errorf("session after password change = %d, want 401", rec.Code)
+	}
+	c = sessionFrom(t, postLogin(h, "/login", "admin", "changed", "/"))
+	cfg := *s.cfg.Load()
+	cfg.Server.APIKey = "other"
+	s.SetConfig(&cfg)
+	if rec := getWith(h, "/", c); rec.Code != 401 {
+		t.Errorf("session after API key change = %d, want 401", rec.Code)
 	}
 }
 
@@ -146,8 +185,8 @@ func TestSessionExpires(t *testing.T) {
 	s, _ := newLoginServer(t, "")
 	srv := s.cfg.Load().Server
 	req := httptest.NewRequest("GET", "/", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: newSession(srv, time.Now().Add(-time.Minute))})
-	if sessionOK(req, srv) {
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: newSession(srv, s.login.Secret(), time.Now().Add(-time.Minute))})
+	if sessionOK(req, srv, s.login.Secret()) {
 		t.Error("expired session accepted")
 	}
 }
