@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { api, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
+import { api, apiURL, login, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
 import Logs from './Logs'
 import { Tooltip } from './Tooltip'
 import Settings from './settings/Settings'
@@ -394,7 +394,16 @@ export default function App() {
         <Services title="Apps" items={status?.instances} />
         <Services title="Download clients" items={status?.downloadClients} />
         <Services title="Monitoring" items={status?.monitoring} />
-        <footer>{status?.version}</footer>
+        <footer>
+          {status?.version}
+          {login ? (
+            <form method="post" action={apiURL('/logout')}>
+              <button type="submit" className="signout">
+                Sign out
+              </button>
+            </form>
+          ) : null}
+        </footer>
       </aside>
 
       <main>
