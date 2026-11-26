@@ -159,6 +159,12 @@ If neither the config nor the environment gives a valid key, improvearr generate
 
 A key is not valid if it's shorter than 32 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
 
+### UI login
+
+Set `server.username` and `server.password` to put the UI behind a login page. Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+
+If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
+
 ### Reverse proxy
 
 On its own subdomain (`improvearr.example.com`), improvearr needs no extra settings. To serve it under a sub path such as `https://example.com/improvearr/`, set `url_base` and have the proxy pass the path through unchanged:
@@ -189,7 +195,7 @@ handle /improvearr* {
 }
 ```
 
-Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, it must still pass the `Authorization` header through when improvearr's `server.username`/`password` is set. The webhook and compat endpoints always need improvearr's API key.
+Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, that's fine: improvearr's login uses its own cookie, not the `Authorization` header. The webhook and compat endpoints always need improvearr's API key.
 
 ### Config changes
 
@@ -212,7 +218,7 @@ Applied without a restart:
 - adding, removing or changing Sonarr/Radarr instances and download clients. Clients whose settings didn't change are kept, along with their logins and caches.
 - `prowlarr`. The poller restarts but doesn't poll straight away: it waits out the rest of the interval since the last poll, like it does after a restart.
 - `tracearr`, `tick_interval` and `activity_log` (a new `file` gets the entries from then on; the old file stays where it is).
-- `server.api_key`, `server.username` and `server.password`. Open UI tabs need a reload after the API key changes, and autobrr needs the new key.
+- `server.api_key`, `server.username` and `server.password`. Open UI tabs need a reload after the API key changes, and autobrr needs the new key. Changing any of the three signs everyone out of the UI.
 
 Need a restart: `database`, `server.listen` and `server.url_base`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
 

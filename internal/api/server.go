@@ -100,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/", s.apiNotFound)
 	mux.HandleFunc("GET /compat/", s.apiNotFound)
 
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /", s.serveUI)
 	return withBase(s.cfg.Load().Server.URLBase, s.auth(mux))
 }
@@ -129,16 +131,16 @@ func withBase(base string, next http.Handler) http.Handler {
 	})
 }
 
-// auth: /api and /compat accept the API key (header or ?apikey=) or basic auth;
-// the UI requires basic auth when a username is configured.
+// auth: /api and /compat accept the API key (header or ?apikey=) or basic auth.
+// When a username is configured, the UI needs a session cookie from the login
+// form (see login.go), or a basic auth header sent without being asked for,
+// e.g. by a reverse proxy. The UI never challenges for basic auth: browsers
+// would then send those credentials to other apps on the same site.
 func (s *Server) auth(next http.Handler) http.Handler {
 	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 	basicOK := func(r *http.Request, srv config.Server) bool {
-		if srv.Username == "" {
-			return false
-		}
 		u, p, ok := r.BasicAuth()
-		return ok && eq(u, srv.Username) && eq(p, srv.Password)
+		return ok && credentialsOK(srv, u, p)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.cfg.Load().Server
@@ -155,13 +157,32 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
 			return
 		}
-		if srv.Username != "" && !basicOK(r, srv) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="improvearr"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if srv.Username == "" || sessionOK(r, srv) || basicOK(r, srv) ||
+			(r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout")) {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			target := r.URL.Path
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			s.loginPage(w, srv, safeNext(target), "")
+			return
+		}
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	})
+}
+
+// credentialsOK reports whether u and p are the configured UI username and
+// password. It is false when no username is configured.
+func credentialsOK(srv config.Server, u, p string) bool {
+	if srv.Username == "" {
+		return false
+	}
+	uOK := subtle.ConstantTimeCompare([]byte(u), []byte(srv.Username)) == 1
+	pOK := subtle.ConstantTimeCompare([]byte(p), []byte(srv.Password)) == 1
+	return uOK && pOK
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -577,7 +598,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// SPA fallback: serve index.html with the API key injected (like the *arrs do),
-	// so the UI can call the API. Protect the UI with basic auth if it is exposed.
+	// so the UI can call the API. Protect the UI with a username and password if it is exposed.
 	idx, err := fs.ReadFile(s.ui, "index.html")
 	if err != nil {
 		http.Error(w, "web UI not built: run `make ui`", http.StatusNotFound)
@@ -589,7 +610,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	// so it applies to every URL after it.
 	baseTag := `<base href="` + html.EscapeString(srv.URLBase) + `/">`
 	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(srv.APIKey) +
-		`",urlBase:"` + html.EscapeString(srv.URLBase) + `"}</script>`
+		`",urlBase:"` + html.EscapeString(srv.URLBase) + `",login:` + strconv.FormatBool(srv.Username != "") + `}</script>`
 	page := string(idx)
 	if i := strings.Index(page, "<head>"); i >= 0 {
 		page = page[:i+len("<head>")] + baseTag + page[i+len("<head>"):]
