@@ -143,6 +143,7 @@ Open http://localhost:7979. The UI has these tabs:
 - **Active:** downloads and pending imports, with progress and why they are waiting, plus an *Import now* button that skips the schedule and playback check.
 - **Upgraded**, **Rejected** and **All releases:** history.
 - **Logs:** the activity log, updated live. You can filter it by category or text.
+- **Settings:** every setting in `config.yml`, grouped in tabs: *General*, *Security* (login, API key, listen address), global *Rules*, *Sonarr & Radarr* (connection, mode, per-instance rule overrides), *Download clients* (including path mappings), *Prowlarr* and *Tracearr*. The **?** next to a setting explains it. See [Editing settings in the UI](#editing-settings-in-the-ui).
 
 ### API key
 
@@ -153,6 +154,8 @@ autobrr, webhooks and the UI authenticate with improvearr's API key (the `X-Api-
 3. the key saved in the database.
 
 If neither the config nor the environment gives a valid key, improvearr generates one on first start-up, saves it in the database and keeps using it after restarts. It's 32 lowercase hex characters, the same format as Sonarr and Radarr keys. The key is logged at start-up (`no valid server.api_key configured; generated one …`, and `using the API key saved in the database` on later starts), so you can copy it into autobrr.
+
+*Settings → Security* shows where the key comes from, and can reveal or copy it. When it's the key saved in the database, **Regenerate** replaces it with a new one straight away (update autobrr and webhooks afterwards; other open UI tabs need a reload). A key set in `server.api_key` or `IMPROVEARR_API_KEY` can't be regenerated there: change it where it's set.
 
 A key is not valid if it's shorter than 32 characters or is the placeholder from `config.example.yml`. improvearr ignores it, logs a warning, and falls back to the next source. To use your own key, set `server.api_key`. The saved key stays in the database and is used again if you remove it.
 
@@ -191,6 +194,16 @@ Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does
 ### Config changes
 
 improvearr checks `config.yml` for changes every 5 seconds and applies them without a restart. A change is applied once the file has stayed the same for one check, so a save isn't loaded half-written. You can also reload right away with `SIGHUP` (`kill -HUP <pid>`, or `docker kill -s HUP improvearr`). Use `-config-watch 30s` (or `IMPROVEARR_CONFIG_WATCH=30s`) to check less often, or `-config-watch 0` to reload only on `SIGHUP`. Every reload writes a `config reloaded: …` line to the activity log listing what changed.
+
+#### Editing settings in the UI
+
+The **Settings** page edits `config.yml` and applies the change at once, the same way a reload does (the same checks apply, so a save that would remove an instance with queued releases is refused and nothing is written). Before writing, it checks that the file hasn't been changed by something else since the page loaded it; if it has, reload the page and make the change again.
+
+- Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
+- The previous version of the file is saved as `config.yml.bak` next to it.
+- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one.
+- Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.
+- improvearr needs write access to the config file (and, to write it atomically, its directory). If the file is mounted on its own in Docker, it is overwritten in place.
 
 Applied without a restart:
 - `rules` (global and per instance), `dry_run`, and each instance's `mode`, `import_mode`, `torrent_client`, `usenet_client` and `download_client_id`. They apply from the next tick. A new `delay` only applies to releases queued after the change; `max_hold` applies to everything in the queue.
@@ -256,6 +269,8 @@ cd web && npm run dev     # UI with hot reload on :5173, proxies /api to :7979
 ```
 cmd/improvearr/        entrypoint
 internal/config/       YAML config, per-instance rule overrides, schedule windows
+internal/reload/       live config reloads, and saving from the Settings page
+internal/settings/     config.yml ⇄ Settings page document (keeps comments, masks secrets)
 internal/arr/          Sonarr/Radarr API: parse, profiles, files, push, manual import
 internal/download/     qBittorrent + SABnzbd clients, torrent info-hash, path mapping
 internal/engine/       evaluation, hold/delay, download → import lifecycle, gates
@@ -272,5 +287,5 @@ web/                   React + Vite UI (built into internal/web/dist)
 - [ ] **Indexer flags** (freeleech, internal, …) aren't passed through yet, so custom formats that rely on them don't match on import.
 - [ ] **Sonarr/Radarr's Activity → Queue** doesn't show improvearr's downloads, because the *arrs don't track them. Use improvearr's *Active* tab instead. History shows the import.
 - [ ] **Upgrade counts** include only upgrades made through improvearr. Seeding counts from the *arrs' import history is planned.
-- [ ] More download clients (Transmission, Deluge, NZBGet), plus settings editing and notifications in the UI.
+- [ ] More download clients (Transmission, Deluge, NZBGet), and notifications in the UI.
 - [ ] A "release age" rule (minimum time since publish, as well as the delay from first seen).

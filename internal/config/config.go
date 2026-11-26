@@ -56,6 +56,9 @@ type Server struct {
 	// APIKeyStored is true when the key is the one saved in the database
 	// (see ResolveAPIKey), because the config and environment gave no valid key.
 	APIKeyStored bool `yaml:"-" json:"-"`
+	// APIKeySource is where the key in use came from: APIKeyFromConfig,
+	// APIKeyFromEnv or APIKeyFromDatabase.
+	APIKeySource string `yaml:"-" json:"-"`
 	// APIKeyIgnored explains each configured key that was not valid and so
 	// was not used (see CheckAPIKey).
 	APIKeyIgnored []string `yaml:"-" json:"-"`
@@ -279,8 +282,13 @@ func Parse(raw []byte, name string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
 	cfg.Server.APIKey = validAPIKey(&cfg.Server, "server.api_key", cfg.Server.APIKey)
-	if cfg.Server.APIKey == "" {
+	if cfg.Server.APIKey != "" {
+		cfg.Server.APIKeySource = APIKeyFromConfig
+	} else {
 		cfg.Server.APIKey = validAPIKey(&cfg.Server, "IMPROVEARR_API_KEY", os.Getenv("IMPROVEARR_API_KEY"))
+		if cfg.Server.APIKey != "" {
+			cfg.Server.APIKeySource = APIKeyFromEnv
+		}
 	}
 	if cfg.Server.URLBase == "" {
 		cfg.Server.URLBase = os.Getenv("IMPROVEARR_URL_BASE")

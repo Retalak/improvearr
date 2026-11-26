@@ -56,16 +56,17 @@ func TestParseAPIKeySources(t *testing.T) {
 		name, yml, env string
 		want           string
 		ignored        int
+		source         string
 	}{
-		{"config", "server: {api_key: " + validKey + "}", "", validKey, 0},
-		{"config trimmed", "server: {api_key: \" " + validKey + " \"}", "", validKey, 0},
-		{"env", "", "env-" + validKey, "env-" + validKey, 0},
-		{"config wins over env", "server: {api_key: " + validKey + "}", "env-" + validKey, validKey, 0},
-		{"short config falls back to env", "server: {api_key: short}", "env-" + validKey, "env-" + validKey, 1},
-		{"placeholder", "server: {api_key: change-me-to-a-long-random-string}", "", "", 1},
-		{"short env", "", "short", "", 1},
-		{"short both", "server: {api_key: short}", "short", "", 2},
-		{"none", "", "", "", 0},
+		{"config", "server: {api_key: " + validKey + "}", "", validKey, 0, APIKeyFromConfig},
+		{"config trimmed", "server: {api_key: \" " + validKey + " \"}", "", validKey, 0, APIKeyFromConfig},
+		{"env", "", "env-" + validKey, "env-" + validKey, 0, APIKeyFromEnv},
+		{"config wins over env", "server: {api_key: " + validKey + "}", "env-" + validKey, validKey, 0, APIKeyFromConfig},
+		{"short config falls back to env", "server: {api_key: short}", "env-" + validKey, "env-" + validKey, 1, APIKeyFromEnv},
+		{"placeholder", "server: {api_key: change-me-to-a-long-random-string}", "", "", 1, ""},
+		{"short env", "", "short", "", 1, ""},
+		{"short both", "server: {api_key: short}", "short", "", 2, ""},
+		{"none", "", "", "", 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -74,7 +75,8 @@ func TestParseAPIKeySources(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Server.APIKey != c.want || len(cfg.Server.APIKeyIgnored) != c.ignored || cfg.Server.APIKeyStored {
+			if cfg.Server.APIKey != c.want || len(cfg.Server.APIKeyIgnored) != c.ignored || cfg.Server.APIKeyStored ||
+				cfg.Server.APIKeySource != c.source {
 				t.Fatalf("server = %+v", cfg.Server)
 			}
 		})
@@ -88,7 +90,8 @@ func TestResolveAPIKey(t *testing.T) {
 	// First start: a key is generated and saved.
 	cfg := &Config{}
 	gen, err := ResolveAPIKey(ctx, cfg, keys)
-	if err != nil || !gen || !cfg.Server.APIKeyStored || keys[StoredAPIKeyName] != cfg.Server.APIKey {
+	if err != nil || !gen || !cfg.Server.APIKeyStored || keys[StoredAPIKeyName] != cfg.Server.APIKey ||
+		cfg.Server.APIKeySource != APIKeyFromDatabase {
 		t.Fatalf("first: gen=%t err=%v server=%+v saved=%q", gen, err, cfg.Server, keys[StoredAPIKeyName])
 	}
 	first := cfg.Server.APIKey
