@@ -79,9 +79,6 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 	if err != nil {
 		return nil, settings.Invalid(fmt.Errorf("the settings are not valid JSON: %w", err))
 	}
-	if err := settings.HashNewPassword(updated, config.HashPassword); err != nil {
-		return nil, err
-	}
 	if err := settings.Unmask(updated, old); err != nil {
 		return nil, err
 	}
@@ -152,6 +149,37 @@ func writeConfig(path string, prev, data []byte) error {
 		os.Remove(name)
 	}
 	return os.WriteFile(path, data, mode)
+}
+
+// LegacyLoginKeys are the server settings that held the UI login before it
+// moved to the database.
+var LegacyLoginKeys = []string{"username", "password", "password_file", "password_hash", "password_hash_file"}
+
+// RemoveLegacyLogin removes the old UI login settings (LegacyLoginKeys) from
+// the config file at path, keeping everything else as it is. config.yml.bak
+// is replaced too, so no copy of the password is left behind. It returns the
+// file's new content, or nil if there was nothing to remove.
+func RemoveLegacyLogin(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := settings.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !settings.RemoveServerKeys(doc, LegacyLoginKeys...) {
+		return nil, nil
+	}
+	out, err := settings.Encode(doc)
+	if err != nil {
+		return nil, err
+	}
+	// The backup gets the new content too: the old one holds the password.
+	if err := writeConfig(path, out, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // RegenerateAPIKey replaces the API key saved in the database with a new one

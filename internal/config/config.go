@@ -55,14 +55,11 @@ type Server struct {
 	// APIKey authenticates webhooks and API calls (X-Api-Key header or ?apikey=).
 	APIKey     string `yaml:"api_key" json:"-"`
 	APIKeyFile string `yaml:"api_key_file" json:"-"`
-	// Optional login for the web UI. Strongly recommended if exposed.
-	Username string `yaml:"username" json:"username,omitempty"`
-	// Password is the UI password in plain text. PasswordHash, a bcrypt hash
-	// of it, is used instead when set; only one of them may be set.
-	Password         string `yaml:"password" json:"-"`
-	PasswordFile     string `yaml:"password_file" json:"-"`
-	PasswordHash     string `yaml:"password_hash" json:"-"`
-	PasswordHashFile string `yaml:"password_hash_file" json:"-"`
+	// LegacyUsername and LegacyPassword are the UI login from configs
+	// written before it moved to the database (see package auth). They are
+	// not used, except to move them into the database once.
+	LegacyUsername string `yaml:"username" json:"-"`
+	LegacyPassword string `yaml:"password" json:"-"`
 	// APIKeyStored is true when the key is the one saved in the database
 	// (see ResolveAPIKey), because the config and environment gave no valid key.
 	APIKeyStored bool `yaml:"-" json:"-"`
@@ -313,14 +310,6 @@ func Parse(raw []byte, name string) (*Config, error) {
 		cfg.Server.APIKey = validAPIKey(&cfg.Server, "IMPROVEARR_API_KEY", os.Getenv("IMPROVEARR_API_KEY"))
 		if cfg.Server.APIKey != "" {
 			cfg.Server.APIKeySource = APIKeyFromEnv
-		}
-	}
-	if cfg.Server.Password != "" && cfg.Server.PasswordHash != "" {
-		return nil, errors.New("server.password and server.password_hash are both set; use one of them")
-	}
-	if cfg.Server.PasswordHash != "" {
-		if err := checkPasswordHash(cfg.Server.PasswordHash); err != nil {
-			return nil, err
 		}
 	}
 	if cfg.Server.URLBase == "" {

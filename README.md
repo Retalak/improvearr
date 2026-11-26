@@ -161,23 +161,22 @@ A key is not valid if it's shorter than 32 characters or is the placeholder from
 
 ### UI login
 
-Set `server.username` and a password to put the UI behind a login page. Store the password as a bcrypt hash in `server.password_hash` rather than in plain text in `server.password`:
+The web UI login is kept in improvearr's database, not in `config.yml`. The username and password are stored together as one bcrypt hash, so neither can be read back from the database, not even the username.
+
+**First start.** Until a login is set up, the UI shows a setup page instead of the app. Choose a username and password there and you're signed in. Or tick the box and choose **Continue without a login**. That's only safe if improvearr is protected another way, such as a reverse proxy that asks for its own login, or a network only you can reach: without a login, anyone who can reach improvearr can change its settings and read its API key. While no login is set up, the UI isn't served at all. The API still needs the API key.
+
+**Changing it.** *Settings → Security → Login* changes the username and password, turns the login off, or sets one up again. Changing or turning off the login needs the current username and password. A change takes effect at once and signs every other browser out.
+
+**Forgotten login.** Remove it from the database, then restart improvearr and set up a new one in the UI:
 
 ```bash
-./bin/improvearr hash-password                      # asks for the password twice
-docker exec -it improvearr improvearr hash-password # in Docker
+./bin/improvearr reset-login -config config.yml
+docker exec improvearr improvearr reset-login   # in Docker
 ```
 
-Paste the output into the config (quote it: it contains `$`):
+**Upgrading.** If `config.yml` still has the old `server.username` and `server.password`, improvearr moves them into the database on start-up (hashed) and removes them from the file and from `config.yml.bak`. If a login is already set up in the database, the old settings are just removed.
 
-```yaml
-server:
-  username: admin
-  password_hash: "$2a$12$…"
-```
-
-A password you enter in *Settings → Security* is always saved as `password_hash`. Hashes from other bcrypt tools (`htpasswd -nbB`, `caddy hash-password`) work too. Only one of `password` and `password_hash` may be set. While `server.password` holds a plain text password, start-up logs a warning.
- Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
 
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
 
@@ -187,7 +186,7 @@ Every API key and password in the config can be read from a file instead: add `_
 
 | Setting | Read from a file with |
 |---|---|
-| `server.api_key`, `server.password`, `server.password_hash` | `api_key_file`, `password_file`, `password_hash_file` |
+| `server.api_key` | `api_key_file` |
 | `sonarr[].api_key`, `radarr[].api_key` | `api_key_file` |
 | `download_clients[].password`, `download_clients[].api_key` | `password_file`, `api_key_file` |
 | `prowlarr.api_key`, `tracearr.api_key` | `api_key_file` |
@@ -262,7 +261,7 @@ The **Settings** page edits `config.yml` and applies the change at once, the sam
 
 - Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
 - The previous version of the file is saved as `config.yml.bak` next to it.
-- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. A UI password you type is saved as `server.password_hash`, never in plain text. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
+- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
 - **Test connection** (on each Sonarr/Radarr instance, download client, Prowlarr and Tracearr) connects with the settings as they are in the form, before you save, using the saved secret for any you haven't retyped. For Sonarr/Radarr it also checks that the app at that address is the right one. The Prowlarr test only calls Prowlarr's status endpoint, so no indexer is queried.
 - The **Quality profiles** rule lists each instance's quality profiles to add with one click (the global rules list every instance's). Names that match no profile are flagged.
 - Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.
@@ -273,7 +272,7 @@ Applied without a restart:
 - adding, removing or changing Sonarr/Radarr instances and download clients. Clients whose settings didn't change are kept, along with their logins and caches.
 - `prowlarr`. The poller restarts but doesn't poll straight away: it waits out the rest of the interval since the last poll, like it does after a restart.
 - `tracearr`, `tick_interval` and `activity_log` (a new `file` gets the entries from then on; the old file stays where it is).
-- `server.api_key`, `server.username` and `server.password` (or `password_hash`), including the `_file` variants and the content of those files. Open UI tabs need a reload after the API key changes, and autobrr needs the new key. Changing any of them signs everyone out of the UI.
+- `server.api_key` (and `server.api_key_file`, including the file's content). Open UI tabs need a reload after the API key changes, and autobrr needs the new key. Changing it signs everyone out of the UI.
 
 Need a restart: `database`, `server.listen` and `server.url_base`. If you change them, improvearr logs a warning and keeps using the running values until you restart.
 
@@ -340,7 +339,8 @@ internal/engine/       evaluation, hold/delay, download → import lifecycle, ga
 internal/sources/      Prowlarr poller
 internal/tracearr/     Tracearr public API client
 internal/store/        SQLite (pure Go, no CGO): releases, upgrade history, blocklist
-internal/api/          REST API, autobrr endpoints, embedded UI
+internal/api/          REST API, autobrr endpoints, embedded UI, login and setup pages
+internal/auth/         web UI login, stored hashed in the database
 web/                   React + Vite UI (built into internal/web/dist)
 ```
 

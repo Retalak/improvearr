@@ -14,6 +14,7 @@ import (
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/api"
+	"github.com/Retalak/improvearr/internal/auth"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
 	"github.com/Retalak/improvearr/internal/reload"
@@ -24,9 +25,9 @@ import (
 var version = "dev"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
-		if err := hashPassword(os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "improvearr hash-password:", err)
+	if len(os.Args) > 1 && os.Args[1] == "reset-login" {
+		if err := resetLogin(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "improvearr reset-login:", err)
 			os.Exit(1)
 		}
 		return
@@ -67,6 +68,13 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	login, err := auth.Load(context.Background(), st)
+	if err != nil {
+		return err
+	}
+	if out := moveLegacyLogin(context.Background(), log, act, login, cfg, cfgPath); out != nil {
+		raw = out
+	}
 
 	builder := reload.NewBuilder()
 	set, err := builder.Build(cfg)
@@ -85,6 +93,7 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 
 	apiSrv := api.New(cfg, eng, st, act, web.FS(), log, version)
 	apiSrv.SetProwlarr(prowlarr.Poller)
+	apiSrv.SetLogin(login)
 
 	// Config changes are picked up from the file (every `watch`) and on SIGHUP.
 	reloader := &reload.Reloader{Path: cfgPath, Log: log, Activity: act, Store: st, Engine: eng,
@@ -120,11 +129,11 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	if cfg.Server.Username == "" {
-		log.Warn("web UI has no authentication; set server.username/password if it is reachable by others")
-	} else if cfg.Server.Password != "" && cfg.Server.PasswordFile == "" {
-		log.Warn("server.password is stored in plain text in the config file; replace it with server.password_hash " +
-			"(run `improvearr hash-password`), or enter the password again in Settings → Security, which saves it hashed")
+	switch login.Mode() {
+	case auth.Unset:
+		log.Warn("no web UI login is set up yet; open the web UI to set one up")
+	case auth.Disabled:
+		log.Warn("the web UI login is turned off: anyone who can reach improvearr can use it; set one up in Settings → Security unless improvearr is protected another way")
 	}
 	log.Info("improvearr started", "listen", cfg.Server.Listen, "url_base", cfg.Server.URLBase, "version", version,
 		"sonarr", len(cfg.Sonarr), "radarr", len(cfg.Radarr), "download_clients", len(set.Clients),

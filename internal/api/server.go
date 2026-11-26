@@ -3,7 +3,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -14,12 +13,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
+	"github.com/Retalak/improvearr/internal/auth"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
 	"github.com/Retalak/improvearr/internal/settings"
@@ -39,7 +38,12 @@ type Server struct {
 
 	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
 	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
+	login    *auth.Manager            // set by SetLogin; nil = no login (the UI is open)
 }
+
+// SetLogin sets the UI login. Without one the UI is open to anyone. Call it
+// before serving.
+func (s *Server) SetLogin(m *auth.Manager) { s.login = m }
 
 // Settings reads and saves config.yml for the Settings page, and manages
 // the API key. *reload.Reloader implements it.
@@ -102,8 +106,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/", s.apiNotFound)
 	mux.HandleFunc("GET /compat/", s.apiNotFound)
 
-	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("GET /api/v1/settings/login", s.getLogin)
+	mux.HandleFunc("PUT /api/v1/settings/login", s.putLogin)
+	mux.HandleFunc("POST /api/v1/settings/login/disable", s.disableLogin)
+
+	mux.HandleFunc("POST /login", s.loginForm)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("POST /setup", s.setupForm)
 	mux.HandleFunc("GET /", s.serveUI)
 	return withBase(s.cfg.Load().Server.URLBase, s.auth(mux))
 }
@@ -134,15 +143,16 @@ func withBase(base string, next http.Handler) http.Handler {
 }
 
 // auth: /api and /compat accept the API key (header or ?apikey=) or basic auth.
-// When a username is configured, the UI needs a session cookie from the login
-// form (see login.go), or a basic auth header sent without being asked for,
-// e.g. by a reverse proxy. The UI never challenges for basic auth: browsers
-// would then send those credentials to other apps on the same site.
+// With a login enabled (see package auth), the UI needs a session cookie from
+// the login form (see login.go), or a basic auth header sent without being
+// asked for, e.g. by a reverse proxy. The UI never challenges for basic auth:
+// browsers would then send those credentials to other apps on the same site.
+// Until a login is set up, the UI shows the setup page instead (setup.go).
 func (s *Server) auth(next http.Handler) http.Handler {
 	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-	basicOK := func(r *http.Request, srv config.Server) bool {
+	basicOK := func(r *http.Request) bool {
 		u, p, ok := r.BasicAuth()
-		return ok && credentialsOK(srv, u, p)
+		return ok && s.login.Check(u, p)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.cfg.Load().Server
@@ -152,73 +162,48 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			if key == "" {
 				key = r.URL.Query().Get("apikey")
 			}
-			if (key != "" && eq(key, srv.APIKey)) || basicOK(r, srv) {
+			if (key != "" && eq(key, srv.APIKey)) || basicOK(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
 			return
 		}
-		if srv.Username == "" || sessionOK(r, srv) || basicOK(r, srv) ||
+		switch s.login.Mode() {
+		case auth.Disabled:
+			next.ServeHTTP(w, r)
+			return
+		case auth.Unset:
+			if r.Method == http.MethodPost && r.URL.Path == "/setup" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				s.setupPage(w, srv, safeNext(requestTarget(r)), "")
+				return
+			}
+			http.Error(w, "set up a login first", http.StatusUnauthorized)
+			return
+		}
+		if sessionOK(r, srv, s.login.Secret()) || basicOK(r) ||
 			(r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout")) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			target := r.URL.Path
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
-			}
-			s.loginPage(w, srv, safeNext(target), "")
+			s.loginPage(w, srv, safeNext(requestTarget(r)), "")
 			return
 		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 	})
 }
 
-// credentialsOK reports whether u and p are the configured UI username and
-// password. It is false when no username is configured.
-func credentialsOK(srv config.Server, u, p string) bool {
-	if srv.Username == "" {
-		return false
+// requestTarget is the path and query the request asked for.
+func requestTarget(r *http.Request) string {
+	if r.URL.RawQuery != "" {
+		return r.URL.Path + "?" + r.URL.RawQuery
 	}
-	uOK := subtle.ConstantTimeCompare([]byte(u), []byte(srv.Username)) == 1
-	pOK := passwordOK(srv, p) // checked even for a wrong username, so the time taken doesn't tell
-	return uOK && pOK
-}
-
-// verified remembers passwords that recently matched a password hash, so a
-// reverse proxy that sends basic auth with every request doesn't cost a
-// bcrypt comparison (tens to hundreds of milliseconds) each time. Wrong
-// passwords are never remembered: each guess pays the full cost.
-var verified = struct {
-	sync.Mutex
-	ok map[[32]byte]bool
-}{ok: map[[32]byte]bool{}}
-
-const maxVerified = 64
-
-func passwordOK(srv config.Server, p string) bool {
-	if srv.PasswordHash == "" {
-		return srv.PasswordOK(p)
-	}
-	k := sha256.Sum256([]byte(srv.PasswordHash + "\x00" + p))
-	verified.Lock()
-	ok := verified.ok[k]
-	verified.Unlock()
-	if ok {
-		return true
-	}
-	if !srv.PasswordOK(p) {
-		return false
-	}
-	verified.Lock()
-	if len(verified.ok) >= maxVerified {
-		clear(verified.ok)
-	}
-	verified.ok[k] = true
-	verified.Unlock()
-	return true
+	return r.URL.Path
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -646,7 +631,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 	// so it applies to every URL after it.
 	baseTag := `<base href="` + html.EscapeString(srv.URLBase) + `/">`
 	inject := `<script>window.__IMPROVEARR__={apiKey:"` + html.EscapeString(srv.APIKey) +
-		`",urlBase:"` + html.EscapeString(srv.URLBase) + `",login:` + strconv.FormatBool(srv.Username != "") + `}</script>`
+		`",urlBase:"` + html.EscapeString(srv.URLBase) + `",login:` + strconv.FormatBool(s.login.Mode() == auth.Enabled) + `}</script>`
 	page := string(idx)
 	if i := strings.Index(page, "<head>"); i >= 0 {
 		page = page[:i+len("<head>")] + baseTag + page[i+len("<head>"):]
