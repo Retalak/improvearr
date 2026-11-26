@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +36,9 @@ type fakeSonarr struct {
 	fileQual  string // its quality name
 	rejection string // permanent rejection to return from the preview
 	profile   *arr.QualityProfile
-	removed   bool // the series was deleted: its episodes 404
-	down      bool // every request fails with 500
+	removed   bool     // the series was deleted: its episodes 404
+	down      bool     // every request fails with 500
+	queue     []string // titles of the *arr's own queued downloads for the episode
 }
 
 func newFakeSonarr() *fakeSonarr {
@@ -99,6 +101,18 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual, 1), "customFormatScore": 0})
 	case r.URL.Path == "/api/v3/episode":
 		_ = enc.Encode([]any{map[string]any{"id": 10, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}})
+	case r.URL.Path == "/api/v3/queue/details":
+		recs := []any{}
+		if slices.Contains(r.URL.Query()["episodeIds"], "10") {
+			for _, title := range f.queue {
+				qid, qname := qualityFor(title)
+				recs = append(recs, map[string]any{
+					"episodeId": 10, "title": title, "quality": qualityJSON(qid, qname, revisionFor(title)),
+					"customFormatScore": scoreFor(title), "trackedDownloadState": "downloading",
+				})
+			}
+		}
+		_ = enc.Encode(recs)
 	case r.URL.Path == "/api/v3/qualityprofile/1":
 		_ = enc.Encode(f.profile)
 	case r.URL.Path == "/api/v3/release/push":
@@ -1027,5 +1041,140 @@ func TestQualityProfilesFilterBeforeImport(t *testing.T) {
 	}
 	if len(h.sonarr.imports) != 0 {
 		t.Fatal("imported for an unlisted profile")
+	}
+}
+
+// ---- the *arr's own queue ----
+
+// queueSetup has no episode file, with the *arr downloading a 720p release for it.
+func queueSetup(t *testing.T, mode string, rules config.Rules) *harness {
+	h := setup(t, mode, rules, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+	h.sonarr.fileID, h.sonarr.fileQual = 0, ""
+	h.sonarr.queue = []string{"Show.S01E02.720p.WEB-DL"}
+	return h
+}
+
+// lands imports the queued download as the episode file.
+func (h *harness) lands() {
+	h.sonarr.mu.Lock()
+	defer h.sonarr.mu.Unlock()
+	h.sonarr.queue, h.sonarr.fileID, h.sonarr.fileQual = nil, 100, "WEBDL-720p"
+}
+
+func TestMissingWithoutQueueStillRejected(t *testing.T) {
+	h := queueSetup(t, "push", config.Rules{})
+	h.sonarr.queue = nil
+	if c := h.submit(t, "Show.S01E02.1080p.WEB-DL"); c.Status != store.StatusRejected || c.Reason != "no existing file" {
+		t.Fatalf("expected rejection for a missing item, got %s (%s)", c.Status, c.Reason)
+	}
+}
+
+func TestQueuedDownloadJudgedAsFile(t *testing.T) {
+	h := queueSetup(t, "push", config.Rules{})
+	if c := h.submit(t, "Show.S01E02.720p.WEB-DL.x"); c.Status != store.StatusRejected || !strings.Contains(c.Reason, "queued") {
+		t.Fatalf("a release no better than the queued one should be rejected, got %s (%s)", c.Status, c.Reason)
+	}
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if c.Status != store.StatusHeld || !strings.Contains(c.Reason, "lands") || !strings.Contains(c.CurrentLabel, "queued WEBDL-720p") {
+		t.Fatalf("an upgrade over the queued release should be held, got %s (%s; current %s)", c.Status, c.Reason, c.CurrentLabel)
+	}
+}
+
+func TestQueueWaitPausesMaxHold(t *testing.T) {
+	ctx := context.Background()
+	h := queueSetup(t, "push", config.Rules{Delay: config.Duration(time.Hour), MaxHold: config.Duration(time.Hour)})
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+
+	*h.now = h.now.Add(5 * time.Hour) // well past delay + max_hold
+	h.e.Tick(ctx)
+	got := h.get(t, c.ID)
+	if got.Status != store.StatusHeld || !strings.Contains(got.Reason, "still downloading Show.S01E02.720p.WEB-DL") {
+		t.Fatalf("should wait for the queued download, got %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatal("pushed while the *arr was still downloading")
+	}
+
+	h.lands()
+	*h.now = h.now.Add(time.Minute)
+	h.e.Tick(ctx) // the wait ends without expiring, and the 1080p beats the new 720p file
+	if got := h.get(t, c.ID); got.Status != store.StatusPushed {
+		t.Fatalf("expected pushed once the queued download landed, got %s (%s)", got.Status, got.Reason)
+	}
+	if n, _ := h.e.store.UpgradeCount(ctx, "sonarr", 10, false); n != 1 {
+		t.Fatalf("expected the push recorded as an upgrade, got %d", n)
+	}
+}
+
+func TestQueueWaitMaxHoldResumes(t *testing.T) {
+	ctx := context.Background()
+	watching := true
+	h := setup(t, "push", config.Rules{
+		Delay: config.Duration(time.Hour), MaxHold: config.Duration(time.Hour),
+		Playback: config.Playback{Enabled: true, Scope: "item"},
+	}, tracearrServer(t, &watching))
+	h.sonarr.profile.UpgradeAllowed = true
+	h.sonarr.fileID, h.sonarr.fileQual = 0, ""
+	h.sonarr.queue = []string{"Show.S01E02.720p.WEB-DL"}
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+
+	*h.now = h.now.Add(2 * time.Hour) // the wait began at submit, before the delay ran out
+	h.e.Tick(ctx)
+	*h.now = h.now.Add(10 * time.Hour)
+	h.lands()
+	h.e.Tick(ctx) // wait ends; held back by playback with the full max_hold left
+	if got := h.get(t, c.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "watched") {
+		t.Fatalf("expected held for playback, got %s (%s)", got.Status, got.Reason)
+	}
+	*h.now = h.now.Add(61 * time.Minute)
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusExpired {
+		t.Fatalf("max_hold should run again after the wait, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestQueuedDownloadFailsDropsRelease(t *testing.T) {
+	ctx := context.Background()
+	h := queueSetup(t, "push", config.Rules{})
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	h.sonarr.mu.Lock()
+	h.sonarr.queue = nil // failed and removed; still no file
+	h.sonarr.mu.Unlock()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusRejected || !strings.Contains(got.Reason, "no existing file") {
+		t.Fatalf("with missing: ignore the release should be dropped, got %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.pushed) != 0 {
+		t.Fatal("nothing should be pushed")
+	}
+}
+
+func TestQueueWaitImportMode(t *testing.T) {
+	ctx := context.Background()
+	h := queueSetup(t, "import", config.Rules{})
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusHeld || len(h.client.items) != 0 {
+		t.Fatalf("should not download while the *arr is, got %s (%s)", got.Status, got.Reason)
+	}
+	h.lands()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("expected downloading after the queued release landed, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+func TestForceSkipsQueueWait(t *testing.T) {
+	ctx := context.Background()
+	h := queueSetup(t, "push", config.Rules{Delay: config.Duration(time.Hour)})
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	got, err := h.e.Force(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusPushed {
+		t.Fatalf("a forced release should be pushed despite the queue, got %s (%s)", got.Status, got.Reason)
 	}
 }

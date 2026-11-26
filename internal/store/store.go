@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	stage_at INTEGER NOT NULL DEFAULT 0,
 	manual INTEGER NOT NULL DEFAULT 0,
 	skip_delay INTEGER NOT NULL DEFAULT 0,
+	queue_wait INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -170,6 +171,7 @@ func migrate(db *sql.DB) error {
 		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0"},
 		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0"},
 		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0"},
+		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
@@ -406,6 +408,41 @@ func (s *Store) SetStatus(ctx context.Context, id int64, st Status, reason strin
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, stage_at=? WHERE id=?`,
 		st, reason, decided, unix(time.Now()), id)
+	return err
+}
+
+// Queue waits: a group is held while the *arr is still downloading a release
+// for one of its items that has no file yet. queue_wait records when each held
+// candidate started waiting, so the time spent waiting can be left out of max_hold.
+
+// QueueWaiting reports whether a group's held candidates are waiting on the *arr's queue.
+func (s *Store) QueueWaiting(ctx context.Context, groupKey string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM candidates WHERE group_key=? AND status=? AND queue_wait>0`,
+		groupKey, StatusHeld).Scan(&n)
+	return n > 0, err
+}
+
+// StartQueueWait marks a group's held candidates as waiting on the *arr's queue
+// from now on. It reports whether any candidate started waiting.
+func (s *Store) StartQueueWait(ctx context.Context, groupKey string, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE candidates SET queue_wait=? WHERE group_key=? AND status=? AND queue_wait=0`,
+		unix(now), groupKey, StatusHeld)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// EndQueueWait ends a group's queue wait. Each candidate's hold deadline moves
+// on by the time it spent waiting after it was due, which pauses max_hold for
+// the wait; a candidate whose delay is still running is left as it is.
+func (s *Store) EndQueueWait(ctx context.Context, groupKey string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates
+		SET hold_until = hold_until + MAX(0, ? - MAX(hold_until, queue_wait)), queue_wait=0
+		WHERE group_key=? AND status=? AND queue_wait>0`,
+		unix(now), groupKey, StatusHeld)
 	return err
 }
 
