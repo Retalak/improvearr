@@ -167,10 +167,22 @@ type Rules struct {
 	Missing string `yaml:"missing" json:"missing"`
 	// DownloadTimeout fails downloads that have not completed within this time. 0 = never.
 	DownloadTimeout Duration `yaml:"download_timeout" json:"download_timeout"`
+	// TorrentTimeoutAction is what happens to a torrent that reaches DownloadTimeout:
+	// "delete" (default; remove and blocklist it), "delete_if_empty" (only when
+	// nothing has been downloaded yet; otherwise keep waiting) or "none" (keep
+	// waiting). Usenet downloads are always deleted.
+	TorrentTimeoutAction string `yaml:"torrent_timeout_action" json:"torrent_timeout_action"`
 	// RemoveAfterImport removes torrents from the client after a successful import
 	// (usenet jobs are always cleaned up). Default false keeps torrents seeding.
 	RemoveAfterImport bool `yaml:"remove_after_import" json:"remove_after_import"`
 }
+
+// TorrentTimeoutAction values.
+const (
+	TimeoutDelete        = "delete"
+	TimeoutDeleteIfEmpty = "delete_if_empty"
+	TimeoutNone          = "none"
+)
 
 type Schedule struct {
 	// Gate is what the windows restrict: import (default), download or both.
@@ -232,7 +244,8 @@ func Parse(raw []byte, name string) (*Config, error) {
 		TickInterval: Duration(30 * time.Second),
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
 		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"},
-			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour)},
+			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
+			TorrentTimeoutAction: TimeoutDelete},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
@@ -354,6 +367,11 @@ func (r Rules) Validate() error {
 	case "import", "download", "both":
 	default:
 		return fmt.Errorf("schedule.gate must be import, download or both, got %q", r.Schedule.Gate)
+	}
+	switch r.TorrentTimeoutAction {
+	case "", TimeoutDelete, TimeoutDeleteIfEmpty, TimeoutNone:
+	default:
+		return fmt.Errorf("torrent_timeout_action must be delete, delete_if_empty or none, got %q", r.TorrentTimeoutAction)
 	}
 	for _, p := range r.QualityProfiles {
 		if strings.TrimSpace(p) == "" {

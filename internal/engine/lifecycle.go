@@ -9,6 +9,7 @@ import (
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
+	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/download"
 	"github.com/Retalak/improvearr/internal/store"
 )
@@ -81,9 +82,28 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 		c.Reason = fmt.Sprintf("post-processing in %s: %s", client.Name(), item.Message)
 	}
 	if t := inst.Config.Rules.DownloadTimeout.D(); t > 0 && e.now().Sub(c.StageAt) > t {
+		if keepTimedOut(inst.Config.Rules.TorrentTimeoutAction, client.Protocol(), item.Progress) {
+			c.Reason += fmt.Sprintf("; past download_timeout (%s), kept by torrent_timeout_action", t)
+			return e.store.Save(ctx, c)
+		}
 		return e.fail(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
 	}
 	return e.store.Save(ctx, c)
+}
+
+// keepTimedOut reports whether a download past download_timeout should be left
+// alone instead of failed, per torrent_timeout_action. Usenet is always failed.
+func keepTimedOut(action, protocol string, progress float64) bool {
+	if protocol != "torrent" {
+		return false
+	}
+	switch action {
+	case config.TimeoutNone:
+		return true
+	case config.TimeoutDeleteIfEmpty:
+		return progress > 0
+	}
+	return false
 }
 
 // startImport applies the import gates, checks the files with the *arr's
