@@ -71,6 +71,7 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	prowlarr.Apply(cfg.Prowlarr)
 
 	apiSrv := api.New(cfg, eng, st, act, web.FS(), log, version)
+	apiSrv.SetProwlarr(prowlarr.Poller)
 
 	// Config changes are picked up from the file (every `watch`) and on SIGHUP.
 	reloader := &reload.Reloader{Path: cfgPath, Log: log, Activity: act, Store: st, Engine: eng,

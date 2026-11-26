@@ -20,6 +20,7 @@ import (
 	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/engine"
+	"github.com/Retalak/improvearr/internal/sources"
 	"github.com/Retalak/improvearr/internal/store"
 )
 
@@ -32,6 +33,8 @@ type Server struct {
 	log     *slog.Logger
 	version string
 	done    chan struct{} // closed by Close, ends log streams
+
+	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
 }
 
 func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
@@ -44,6 +47,11 @@ func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.
 // instance listing), for a config reload. The config must not be modified
 // after it is passed in.
 func (s *Server) SetConfig(cfg *config.Config) { s.cfg.Store(cfg) }
+
+// SetProwlarr gives the server the running Prowlarr poller, which it lists
+// under Apps with its sync status. poller returns nil while none is configured.
+// Call it before serving.
+func (s *Server) SetProwlarr(poller func() *sources.Prowlarr) { s.prowlarr = poller }
 
 // Close ends open log streams so the HTTP server can shut down promptly.
 // Register it with http.Server.RegisterOnShutdown.
@@ -158,6 +166,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		DryRun bool   `json:"dryRun,omitempty"`
 		OK     bool   `json:"ok"`
 		Error  string `json:"error,omitempty"`
+		// Sync is set for Prowlarr: its last and next sync.
+		Sync *sources.SyncStatus `json:"sync,omitempty"`
 	}
 	var insts, clients, monitoring []instStatus
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -171,6 +181,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			}
 			st := instStatus{Name: ic.Name, Kind: string(in.Client.Kind), Mode: ic.Mode, DryRun: ic.DryRun, OK: true}
 			if err := in.Client.Ping(ctx); err != nil {
+				st.OK, st.Error = false, err.Error()
+			}
+			insts = append(insts, st)
+		}
+	}
+	if s.prowlarr != nil {
+		if p := s.prowlarr(); p != nil {
+			sync := p.Sync()
+			st := instStatus{Name: "Prowlarr", Kind: "indexers", OK: true, Sync: &sync}
+			if err := p.Ping(ctx); err != nil {
 				st.OK, st.Error = false, err.Error()
 			}
 			insts = append(insts, st)
