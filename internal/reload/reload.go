@@ -188,7 +188,7 @@ func (r *Reloader) resolveAPIKey(ctx context.Context, old, cfg *config.Config) e
 		return err
 	}
 	if generated {
-		LogGeneratedAPIKey(r.Log, cfg)
+		LogGeneratedAPIKey(r.Log)
 	}
 	return nil
 }
@@ -201,11 +201,10 @@ func LogIgnoredAPIKeys(log *slog.Logger, act *activity.Log, cfg *config.Config) 
 	}
 }
 
-// LogGeneratedAPIKey logs a key ResolveAPIKey has just generated, so the
-// user can give it to autobrr and other webhooks.
-func LogGeneratedAPIKey(log *slog.Logger, cfg *config.Config) {
-	log.Warn("no valid server.api_key configured; generated one and saved it in the database (it is kept across restarts)",
-		"key", cfg.Server.APIKey)
+// LogGeneratedAPIKey notes that ResolveAPIKey has just generated a key. The
+// key itself is never logged: the user can copy it from Settings → Security.
+func LogGeneratedAPIKey(log *slog.Logger) {
+	log.Warn("no valid server.api_key configured; generated one and saved it in the database (it is kept across restarts); copy it from Settings → Security in the UI")
 }
 
 // Watch checks the config file every interval and reloads it when its content
