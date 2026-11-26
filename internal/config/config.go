@@ -144,6 +144,12 @@ type Rules struct {
 	// Delay holds a qualifying upgrade this long (measured from the first qualifying
 	// release for the item) so a better release can supersede it.
 	Delay Duration `yaml:"delay" json:"delay"`
+	// DelayFactor scales Delay by the quality of the existing file: a file in the
+	// profile's top enabled quality (or group) gets the full Delay, one in the
+	// bottom enabled quality gets Delay × DelayFactor, and those in between are
+	// spaced evenly, rounded down to the minute. Above 1 lower qualities wait
+	// longer. 1 (default) = off. Must be between 0.01 and 10.
+	DelayFactor float64 `yaml:"delay_factor" json:"delay_factor"`
 	// DelayBypassQuality skips the delay for releases of this quality or better, ranked
 	// by the item's quality profile. It names a quality ("Bluray-1080p") or a quality
 	// group ("WEB 1080p") from the profile. Empty = off.
@@ -176,6 +182,12 @@ type Rules struct {
 	// (usenet jobs are always cleaned up). Default false keeps torrents seeding.
 	RemoveAfterImport bool `yaml:"remove_after_import" json:"remove_after_import"`
 }
+
+// Limits of Rules.DelayFactor.
+const (
+	MinDelayFactor = 0.01
+	MaxDelayFactor = 10.0
+)
 
 // TorrentTimeoutAction values.
 const (
@@ -243,7 +255,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 		Database:     "improvearr.db",
 		TickInterval: Duration(30 * time.Second),
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
-		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"},
+		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
 			TorrentTimeoutAction: TimeoutDelete},
 	}
@@ -372,6 +384,9 @@ func (r Rules) Validate() error {
 	case "", TimeoutDelete, TimeoutDeleteIfEmpty, TimeoutNone:
 	default:
 		return fmt.Errorf("torrent_timeout_action must be delete, delete_if_empty or none, got %q", r.TorrentTimeoutAction)
+	}
+	if r.DelayFactor < MinDelayFactor || r.DelayFactor > MaxDelayFactor {
+		return fmt.Errorf("delay_factor must be between %g and %g, got %g", MinDelayFactor, MaxDelayFactor, r.DelayFactor)
 	}
 	for _, p := range r.QualityProfiles {
 		if strings.TrimSpace(p) == "" {
