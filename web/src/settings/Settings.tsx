@@ -580,7 +580,7 @@ function InstanceForm({ doc, update, errors, kind, i, onRemove }: TabProps & { k
             </Field>
             {isImport ? (
               <>
-                <Field label="Import mode" help="How the *arr imports improvearr’s downloads. Auto copies torrents (a hardlink when the *arr’s “Use Hardlinks instead of Copy” is on) so they keep seeding, and moves usenet downloads.">
+                <Field label="Import mode" help="How the *arr imports improvearr’s downloads. Auto copies torrents (a hardlink when the *arr’s “Use Hardlinks instead of Copy” is on) so they keep seeding, and moves usenet downloads. Move also removes the torrent from the client, since its files are gone.">
                   <Select value={String(importMode.value ?? 'auto')} options={importModes} onChange={(v) => importMode.set(v === 'auto' && importMode.value === undefined ? undefined : v)} />
                 </Field>
                 <Field label="Torrent client" help="The download client used for torrents. Default: the first qBittorrent client.">

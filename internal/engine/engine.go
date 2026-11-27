@@ -689,7 +689,8 @@ func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) 
 	return e.store.Get(ctx, id)
 }
 
-// Reject drops a candidate, removing its download if improvearr started one.
+// Reject drops a candidate. A download improvearr already started stays in the
+// client unless reject_action is "delete".
 func (e *Engine) Reject(ctx context.Context, id int64) error {
 	c, err := e.store.Get(ctx, id)
 	if err != nil {
@@ -698,7 +699,9 @@ func (e *Engine) Reject(ctx context.Context, id int64) error {
 	if c.Status == store.StatusImporting || c.Status.Terminal() {
 		return fmt.Errorf("candidate is %s and cannot be rejected", c.Status)
 	}
-	e.removeDownload(ctx, c, true)
+	if inst, ok := e.Instance(c.Instance); ok && inst.Config.Rules.RejectAction == config.RejectDelete {
+		e.removeDownload(ctx, c, true)
+	}
 	c.Status, c.Reason = store.StatusRejected, "rejected manually"
 	e.act.Printf(activity.Info, "%s rejected manually", describe(c))
 	return e.store.Save(ctx, c)

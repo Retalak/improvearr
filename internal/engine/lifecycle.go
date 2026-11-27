@@ -67,7 +67,7 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	switch {
 	case item == nil:
 		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
-	case item.State == download.StateFailed:
+	case item.State == download.StateFailed && client.Protocol() != "torrent":
 		return e.fail(ctx, inst, c, "download failed: "+item.Message, true)
 	case item.State == download.StateCompleted:
 		c.Status, c.Progress, c.StageAt = store.StatusDownloaded, 1, e.now()
@@ -76,9 +76,19 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 		e.act.Printf(activity.Active, "%s download finished", describe(c))
 		return e.store.Save(ctx, c)
 	}
+	prev := c.Reason
 	c.Progress = item.Progress
 	c.Reason = fmt.Sprintf("downloading via %s (%.0f%%)", client.Name(), item.Progress*100)
-	if item.Message != "" && item.Progress >= 1 {
+	switch {
+	case item.State == download.StateFailed:
+		// A torrent in an error state (disk full, missing files, ...) is left in
+		// the client and waited on: it may recover, and download_timeout with
+		// torrent_timeout_action decides whether it is ever removed.
+		c.Reason = fmt.Sprintf("waiting: %s; fix it in %s", item.Message, client.Name())
+		if c.Reason != prev { // once per change, not every tick
+			e.act.Errorf("%s: %s", describe(c), item.Message)
+		}
+	case item.Message != "" && item.Progress >= 1:
 		c.Reason = fmt.Sprintf("post-processing in %s: %s", client.Name(), item.Message)
 	}
 	if t := inst.Config.Rules.DownloadTimeout.D(); t > 0 && e.now().Sub(c.StageAt) > t {
@@ -100,7 +110,7 @@ func keepTimedOut(action, protocol string, progress float64) bool {
 	switch action {
 	case config.TimeoutNone:
 		return true
-	case config.TimeoutDeleteIfEmpty:
+	case config.TimeoutDeleteIfEmpty, "": // "" = the default, delete_if_empty
 		return progress > 0
 	}
 	return false
@@ -256,7 +266,11 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		return wait(reason)
 	}
 	if len(plan.Files) == 0 {
-		e.removeDownload(ctx, c, true)
+		// Torrents stay in the client to keep seeding (removing them can earn
+		// hit-and-run warnings); only usenet leftovers are cleaned up.
+		if c.Protocol == "usenet" {
+			e.removeDownload(ctx, c, true)
+		}
 		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
 		e.act.Printf(activity.Info, "%s not imported: %s", describe(c), c.Reason)
 		return e.store.Save(ctx, c)

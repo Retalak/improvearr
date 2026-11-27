@@ -186,13 +186,17 @@ type Rules struct {
 	// DownloadTimeout fails downloads that have not completed within this time. 0 = never.
 	DownloadTimeout Duration `yaml:"download_timeout" json:"download_timeout"`
 	// TorrentTimeoutAction is what happens to a torrent that reaches DownloadTimeout:
-	// "delete" (default; remove and blocklist it), "delete_if_empty" (remove and
+	// "delete" (remove and blocklist it), "delete_if_empty" (default; remove and
 	// blocklist it only if stalled at 0%; otherwise keep waiting) or "none" (keep
 	// waiting). Usenet downloads are always deleted.
 	TorrentTimeoutAction string `yaml:"torrent_timeout_action" json:"torrent_timeout_action"`
 	// RemoveAfterImport removes torrents from the client after a successful import
 	// (usenet jobs are always cleaned up). Default false keeps torrents seeding.
 	RemoveAfterImport bool `yaml:"remove_after_import" json:"remove_after_import"`
+	// RejectAction is what rejecting a release by hand does to a download
+	// improvearr already started: "keep" (default; leave it in the client) or
+	// "delete" (remove it and its data).
+	RejectAction string `yaml:"reject_action" json:"reject_action"`
 }
 
 // Limits of Rules.DelayFactor.
@@ -206,6 +210,12 @@ const (
 	TimeoutDelete        = "delete"
 	TimeoutDeleteIfEmpty = "delete_if_empty"
 	TimeoutNone          = "none"
+)
+
+// RejectAction values.
+const (
+	RejectKeep   = "keep"
+	RejectDelete = "delete"
 )
 
 type Schedule struct {
@@ -283,7 +293,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
 		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
-			TorrentTimeoutAction: TimeoutDelete},
+			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
@@ -420,6 +430,11 @@ func (r Rules) Validate() error {
 	case "", TimeoutDelete, TimeoutDeleteIfEmpty, TimeoutNone:
 	default:
 		return fmt.Errorf("torrent_timeout_action must be delete, delete_if_empty or none, got %q", r.TorrentTimeoutAction)
+	}
+	switch r.RejectAction {
+	case "", RejectKeep, RejectDelete:
+	default:
+		return fmt.Errorf("reject_action must be keep or delete, got %q", r.RejectAction)
 	}
 	if r.DelayFactor < MinDelayFactor || r.DelayFactor > MaxDelayFactor {
 		return fmt.Errorf("delay_factor must be between %g and %g, got %g", MinDelayFactor, MaxDelayFactor, r.DelayFactor)
