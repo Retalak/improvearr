@@ -36,7 +36,20 @@ type Client struct {
 
 	mu       sync.Mutex
 	profiles map[int]cachedProfile
+	propers  cachedPropers
 }
+
+type cachedPropers struct {
+	v  string
+	at time.Time
+}
+
+// Values of the *arr's "Propers and Repacks" media management setting.
+const (
+	PropersPreferAndUpgrade = "preferAndUpgrade"
+	PropersDoNotUpgrade     = "doNotUpgrade"
+	PropersDoNotPrefer      = "doNotPrefer"
+)
 
 type cachedProfile struct {
 	p  *QualityProfile
@@ -385,6 +398,31 @@ func (c *Client) QualityProfile(ctx context.Context, id int) (*QualityProfile, e
 	c.profiles[id] = cachedProfile{p: &p, at: time.Now()}
 	c.mu.Unlock()
 	return &p, nil
+}
+
+// PropersAndRepacks fetches (and briefly caches) the *arr's "Propers and
+// Repacks" media management setting: one of the Propers* constants.
+func (c *Client) PropersAndRepacks(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	if cp := c.propers; cp.v != "" && time.Since(cp.at) < 5*time.Minute {
+		c.mu.Unlock()
+		return cp.v, nil
+	}
+	c.mu.Unlock()
+	var m struct {
+		DownloadPropersAndRepacks string `json:"downloadPropersAndRepacks"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v3/config/mediamanagement", nil, nil, &m); err != nil {
+		return "", err
+	}
+	v := m.DownloadPropersAndRepacks
+	if v == "" {
+		v = PropersPreferAndUpgrade // the *arr default
+	}
+	c.mu.Lock()
+	c.propers = cachedPropers{v: v, at: time.Now()}
+	c.mu.Unlock()
+	return v, nil
 }
 
 type PushRelease struct {

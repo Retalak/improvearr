@@ -39,6 +39,7 @@ type fakeSonarr struct {
 	removed   bool     // the series was deleted: its episodes 404
 	down      bool     // every request fails with 500
 	queue     []string // titles of the *arr's own queued downloads for the episode
+	propers   string   // "Propers and Repacks" setting; "" means the default
 }
 
 func newFakeSonarr() *fakeSonarr {
@@ -113,6 +114,8 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = enc.Encode(recs)
+	case r.URL.Path == "/api/v3/config/mediamanagement":
+		_ = enc.Encode(map[string]any{"downloadPropersAndRepacks": f.propers})
 	case r.URL.Path == "/api/v3/qualityprofile/1":
 		_ = enc.Encode(f.profile)
 	case r.URL.Path == "/api/v3/release/push":
@@ -1286,5 +1289,22 @@ func TestTorrentTimeoutAction(t *testing.T) {
 				t.Fatalf("kept torrent should still import once finished, got %s (%s)", got.Status, got.Reason)
 			}
 		})
+	}
+}
+
+func TestRepacksNotPreferred(t *testing.T) {
+	h := setup(t, "push", config.Rules{Delay: config.Duration(time.Hour), RepacksSkipDelay: true}, nil)
+	h.sonarr.profile.UpgradeAllowed = true
+	h.sonarr.propers = arr.PropersDoNotPrefer
+
+	// The fake reports a 720p file, so a 720p PROPER is only a newer revision of it.
+	rp := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+	if rp.Status != store.StatusRejected || !strings.HasPrefix(rp.Reason, "repacks not preferred; ") {
+		t.Fatalf("a repack the *arr doesn't prefer should be rejected, got %s (%s)", rp.Status, rp.Reason)
+	}
+	// A better score still makes it an upgrade, but not a repack: it waits out the delay.
+	good := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER.GOOD")
+	if good.Status != store.StatusHeld || good.SkipDelay || !strings.HasPrefix(good.Reason, "repacks not preferred; custom format score") {
+		t.Fatalf("expected a held score upgrade, got %s skip=%v (%s)", good.Status, good.SkipDelay, good.Reason)
 	}
 }

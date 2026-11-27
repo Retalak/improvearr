@@ -125,7 +125,7 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 			return false, e.startQueueWait(ctx, inst, c, ev)
 		}
 		if !ev.ok {
-			c.Status, c.Reason = store.StatusRejected, "no longer an upgrade: "+ev.reason
+			c.Status, c.Reason = store.StatusRejected, ev.status("no longer an upgrade: ")
 			e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
 			return false, e.store.Save(ctx, c)
 		}

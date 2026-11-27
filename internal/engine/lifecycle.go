@@ -172,6 +172,10 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		return waitErr("loading quality profile", err)
 	}
 	excluded := profileExcluded(inst, parsed.Media.QualityProfileID, profile)
+	opts, err := e.evalOptions(ctx, inst)
+	if err != nil {
+		return waitErr("loading media management settings", err)
+	}
 	var ids []int
 	for _, it := range preview {
 		ids = append(ids, it.ItemIDs()...)
@@ -224,9 +228,9 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 				}
 				files[fid] = f
 			}
-			v := EvaluateUpgrade(profile, f, rel, e.evalOptions(inst))
+			v := EvaluateUpgrade(profile, f, rel, opts)
 			if !v.Upgrade {
-				plan.Skipped, ok = append(plan.Skipped, name+": "+v.Reason), false
+				plan.Skipped, ok = append(plan.Skipped, name+": "+noteRepacks(v.RepackNotPreferred, v.Reason)), false
 				break
 			}
 			if reason, err := e.limitReached(ctx, inst, id, v); err != nil {
