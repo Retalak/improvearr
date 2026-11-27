@@ -13,6 +13,22 @@ type EvalOptions struct {
 	// IgnoreUpgradeAllowed evaluates the profile as if upgrades were allowed. Used in
 	// import mode, where "Upgrades Allowed" is turned off so the *arr never upgrades by itself.
 	IgnoreUpgradeAllowed bool
+	// PropersAndRepacks is the *arr's "Propers and Repacks" setting (arr.Propers*).
+	// Unless it is "prefer and upgrade" (or empty), revisions are ignored like the
+	// *arr ignores them, and only the custom format score can make a repack an upgrade.
+	PropersAndRepacks string
+}
+
+// RepacksNotPreferred starts the status of a release that would have been a
+// proper/repack upgrade if the *arr preferred them.
+const RepacksNotPreferred = "repacks not preferred"
+
+// noteRepacks puts RepacksNotPreferred in front of reason when notPreferred is set.
+func noteRepacks(notPreferred bool, reason string) string {
+	if notPreferred {
+		return RepacksNotPreferred + "; " + reason
+	}
+	return reason
 }
 
 // Verdict is the outcome of comparing a release against an existing file.
@@ -21,6 +37,9 @@ type Verdict struct {
 	Reason  string
 	// Repack is true when the upgrade is a proper/repack of the existing file's quality.
 	Repack bool
+	// RepackNotPreferred is true when the release is a newer revision of the
+	// existing file's quality, but the *arr doesn't prefer propers/repacks.
+	RepackNotPreferred bool
 }
 
 // EvaluateUpgrade mirrors the Sonarr/Radarr upgrade rules (quality ranking,
@@ -40,6 +59,7 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 		return no("custom format score %d is below the profile minimum %d", rel.CustomFormatScore, p.MinFormatScore)
 	}
 
+	notPreferred := false
 	curRank := p.RankOf(current.Quality.Quality.ID)
 	cutoff := p.CutoffIndex()
 	qualityCutoffMet := curRank.Known && curRank.Index >= cutoff
@@ -67,8 +87,14 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 			rel.Quality.Quality.Name, current.Quality.Quality.Name)}
 
 	default: // same rank
-		if rel.Quality.Revision.Version > current.Quality.Revision.Version ||
-			rel.Quality.Revision.Real > current.Quality.Revision.Real {
+		newer := rel.Quality.Revision.Version > current.Quality.Revision.Version ||
+			rel.Quality.Revision.Real > current.Quality.Revision.Real
+		if opts.PropersAndRepacks != "" && opts.PropersAndRepacks != arr.PropersPreferAndUpgrade {
+			// The *arr ignores revisions: fall through to the score check.
+			notPreferred = newer
+			break
+		}
+		if newer {
 			return Verdict{Upgrade: true, Repack: true, Reason: "proper/repack of the same quality"}
 		}
 		if rel.Quality.Revision.Version < current.Quality.Revision.Version {
@@ -79,8 +105,10 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 	minGain := max(p.MinUpgradeFormatScore, 1, opts.MinFormatScoreGain)
 	gain := rel.CustomFormatScore - current.CustomFormatScore
 	if gain >= minGain {
-		return Verdict{Upgrade: true, Reason: fmt.Sprintf("custom format score %d → %d (+%d)",
+		return Verdict{Upgrade: true, RepackNotPreferred: notPreferred, Reason: fmt.Sprintf("custom format score %d → %d (+%d)",
 			current.CustomFormatScore, rel.CustomFormatScore, gain)}
 	}
-	return no("custom format score gain %+d is below the required %d", gain, minGain)
+	v := no("custom format score gain %+d is below the required %d", gain, minGain)
+	v.RepackNotPreferred = notPreferred
+	return v
 }
