@@ -170,11 +170,16 @@ func (e *Engine) clientFor(inst *Instance, protocol string) download.Client {
 	return nil
 }
 
-func (e *Engine) evalOptions(inst *Instance) EvalOptions {
+func (e *Engine) evalOptions(ctx context.Context, inst *Instance) (EvalOptions, error) {
+	propers, err := inst.Client.PropersAndRepacks(ctx)
+	if err != nil {
+		return EvalOptions{}, fmt.Errorf("loading propers and repacks setting: %w", err)
+	}
 	return EvalOptions{
 		MinFormatScoreGain:   inst.Config.Rules.MinFormatScoreGain,
 		IgnoreUpgradeAllowed: inst.importMode(),
-	}
+		PropersAndRepacks:    propers,
+	}, nil
 }
 
 // evaluation is the result of checking a release title against an instance's library.
@@ -193,6 +198,14 @@ type evaluation struct {
 	// fileQualities are the quality IDs of the existing (or queued) files the
 	// release was judged against; delay_factor scales the delay by the worst.
 	fileQualities []int
+	// repackNotPreferred: the release is a newer revision of a file it was judged
+	// against, but the *arr doesn't prefer propers/repacks.
+	repackNotPreferred bool
+}
+
+// status is the reason to show for the release, prefixed with prefix.
+func (ev *evaluation) status(prefix string) string {
+	return noteRepacks(ev.repackNotPreferred, prefix+ev.reason)
 }
 
 func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*evaluation, error) {
@@ -212,6 +225,10 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 	}
 
 	excluded := profileExcluded(inst, parsed.Media.QualityProfileID, ev.profile)
+	opts, err := e.evalOptions(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
 
 	compared := 0
 	var reasons, current []string
@@ -226,7 +243,8 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 			ev.reason = excluded
 			return false, nil
 		}
-		v := EvaluateUpgrade(ev.profile, f, parsed, e.evalOptions(inst))
+		v := EvaluateUpgrade(ev.profile, f, parsed, opts)
+		ev.repackNotPreferred = ev.repackNotPreferred || v.RepackNotPreferred
 		if !v.Upgrade {
 			ev.reason = prefixItem(c.Kind, parsed.Items, item, what+v.Reason)
 			return false, nil
@@ -422,7 +440,7 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	c := &store.Candidate{
 		Instance: instName, Source: r.Source, Title: r.Title, DownloadURL: r.DownloadURL,
 		MagnetURL: r.MagnetURL, Protocol: r.Protocol, Indexer: r.Indexer, Size: r.Size,
-		PublishDate: r.PublishDate, FirstSeen: now, HoldUntil: now, StageAt: now, Reason: ev.reason,
+		PublishDate: r.PublishDate, FirstSeen: now, HoldUntil: now, StageAt: now, Reason: ev.status(""),
 		Quality: ev.parsed.Quality.Quality.Name, Revision: ev.parsed.Quality.Revision.Version,
 		FormatScore: ev.parsed.CustomFormatScore, CurrentLabel: ev.current,
 	}

@@ -68,3 +68,37 @@ func TestEvaluateUpgrade(t *testing.T) {
 		t.Fatal("import mode should ignore the profile's upgrades-allowed flag")
 	}
 }
+
+func TestEvaluatePropersAndRepacks(t *testing.T) {
+	p := testProfile()
+	cur := file(5, "WEBDL-720p", 20, 1)
+	cases := []struct {
+		name, setting string
+		rel           *arr.ParsedRelease
+		want, repack  bool
+		reason        string
+	}{
+		{"prefer: repack", arr.PropersPreferAndUpgrade, rel(5, "WEBDL-720p", 20, 2), true, true, "proper/repack of the same quality"},
+		{"default: repack", "", rel(5, "WEBDL-720p", 20, 2), true, true, "proper/repack of the same quality"},
+		{"prefer: older revision", arr.PropersPreferAndUpgrade, rel(5, "WEBDL-720p", 50, 0), false, false, "older revision than the existing file"},
+		{"do not prefer: repack", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 20, 2), false, false,
+			"repacks not preferred; custom format score gain +0 is below the required 10"},
+		{"do not prefer: repack with score gain", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 40, 2), true, false,
+			"repacks not preferred; custom format score 20 → 40 (+20)"},
+		{"do not upgrade: repack", arr.PropersDoNotUpgrade, rel(5, "WEBDL-720p", 20, 2), false, false,
+			"repacks not preferred; custom format score gain +0 is below the required 10"},
+		{"do not prefer: older revision with score gain", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 40, 0), true, false,
+			"custom format score 20 → 40 (+20)"},
+		{"do not prefer: better quality", arr.PropersDoNotPrefer, rel(3, "WEBDL-1080p", 0, 2), true, false,
+			"better quality WEBDL-1080p > WEBDL-720p (score drops 20 → 0)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := EvaluateUpgrade(p, cur, c.rel, EvalOptions{PropersAndRepacks: c.setting})
+			got := noteRepacks(v.RepackNotPreferred, v.Reason)
+			if v.Upgrade != c.want || v.Repack != c.repack || got != c.reason {
+				t.Fatalf("got upgrade=%v repack=%v %q, want %v %v %q", v.Upgrade, v.Repack, got, c.want, c.repack, c.reason)
+			}
+		})
+	}
+}
