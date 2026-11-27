@@ -31,7 +31,6 @@ func noteRepacks(notPreferred bool, reason string) string {
 	return reason
 }
 
-
 // Verdict is the outcome of comparing a release against an existing file.
 type Verdict struct {
 	Upgrade bool
