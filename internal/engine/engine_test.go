@@ -744,7 +744,11 @@ func TestRejectAction(t *testing.T) {
 		{config.RejectKeep, 0},
 		{config.RejectDelete, 1},
 	} {
-		t.Run(tc.action, func(t *testing.T) {
+		name := tc.action
+		if name == "" {
+			name = "default" // an empty name becomes "#00", and "#" cuts the sqlite file: URI short
+		}
+		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			h := setup(t, "import", config.Rules{RejectAction: tc.action}, nil)
 			c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
@@ -1242,7 +1246,8 @@ func TestTorrentTimeoutAction(t *testing.T) {
 		progress float64
 		failed   bool
 	}{
-		{"", 0.5, true},
+		{"", 0, true},
+		{"", 0.5, false}, // the default is delete_if_empty
 		{config.TimeoutDelete, 0.5, true},
 		{config.TimeoutDeleteIfEmpty, 0, true},
 		{config.TimeoutDeleteIfEmpty, 0.5, false},

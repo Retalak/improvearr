@@ -110,7 +110,7 @@ func keepTimedOut(action, protocol string, progress float64) bool {
 	switch action {
 	case config.TimeoutNone:
 		return true
-	case config.TimeoutDeleteIfEmpty:
+	case config.TimeoutDeleteIfEmpty, "": // "" = the default, delete_if_empty
 		return progress > 0
 	}
 	return false

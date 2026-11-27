@@ -67,8 +67,8 @@ sonarr: [{name: s, url: http://s, api_key: k, usenet_client: nope}]`)); err == n
 sonarr: [{name: s, url: http://s, api_key: k, mode: push}]`)); err == nil {
 		t.Fatal("unknown torrent_timeout_action should fail")
 	}
-	cfg, err := Load(write(`sonarr: [{name: s, url: http://s, api_key: k, mode: push, rules: {torrent_timeout_action: delete_if_empty}}]`))
-	if err != nil || cfg.Rules.TorrentTimeoutAction != TimeoutDelete || cfg.Sonarr[0].Rules.TorrentTimeoutAction != TimeoutDeleteIfEmpty {
+	cfg, err := Load(write(`sonarr: [{name: s, url: http://s, api_key: k, mode: push, rules: {torrent_timeout_action: delete}}]`))
+	if err != nil || cfg.Rules.TorrentTimeoutAction != TimeoutDeleteIfEmpty || cfg.Sonarr[0].Rules.TorrentTimeoutAction != TimeoutDelete {
 		t.Fatalf("torrent_timeout_action default/override: %v %+v", err, cfg)
 	}
 	if _, err := Load(write(`rules: {reject_action: sometimes}
