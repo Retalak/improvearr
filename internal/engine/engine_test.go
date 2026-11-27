@@ -336,8 +336,8 @@ func TestImportModeRejectedByPreview(t *testing.T) {
 	if got.Status != store.StatusRejected || !strings.Contains(got.Reason, "Sample") {
 		t.Fatalf("expected rejection from preview, got %s (%s)", got.Status, got.Reason)
 	}
-	if len(h.sonarr.imports) != 0 || len(h.client.removed) != 1 {
-		t.Fatalf("expected no import and the download removed (imports=%d removed=%d)", len(h.sonarr.imports), len(h.client.removed))
+	if len(h.sonarr.imports) != 0 || len(h.client.removed) != 0 {
+		t.Fatalf("expected no import and the torrent kept seeding (imports=%d removed=%d)", len(h.sonarr.imports), len(h.client.removed))
 	}
 }
 
@@ -721,7 +721,7 @@ func TestDryRunManualOverride(t *testing.T) {
 
 func TestDryRunManualRejectRemovesDownload(t *testing.T) {
 	ctx := context.Background()
-	h := setup(t, "import", config.Rules{}, nil)
+	h := setup(t, "import", config.Rules{RejectAction: config.RejectDelete}, nil)
 	h.e.c().instances["sonarr"].Config.DryRun = true
 	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
 	if _, err := h.e.Force(ctx, c.ID); err != nil {
@@ -732,6 +732,67 @@ func TestDryRunManualRejectRemovesDownload(t *testing.T) {
 	}
 	if len(h.client.removed) != 1 {
 		t.Fatal("rejecting a manually grabbed download should remove it, even in dry run")
+	}
+}
+
+func TestRejectAction(t *testing.T) {
+	for _, tc := range []struct {
+		action  string
+		removed int
+	}{
+		{"", 0},
+		{config.RejectKeep, 0},
+		{config.RejectDelete, 1},
+	} {
+		name := tc.action
+		if name == "" {
+			name = "default" // an empty name becomes "#00", and "#" cuts the sqlite file: URI short
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			h := setup(t, "import", config.Rules{RejectAction: tc.action}, nil)
+			c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+			h.e.Tick(ctx)
+			if got := h.get(t, c.ID); got.Status != store.StatusDownloading {
+				t.Fatalf("expected downloading, got %s (%s)", got.Status, got.Reason)
+			}
+			if err := h.e.Reject(ctx, c.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.get(t, c.ID); got.Status != store.StatusRejected {
+				t.Fatalf("expected rejected, got %s (%s)", got.Status, got.Reason)
+			}
+			if len(h.client.removed) != tc.removed {
+				t.Fatalf("reject_action %q: removed %v, want %d removal(s)", tc.action, h.client.removed, tc.removed)
+			}
+		})
+	}
+}
+
+// A torrent the client reports as errored stays in the client and is waited on.
+func TestTorrentErrorKeepsWaiting(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{DownloadTimeout: config.Duration(time.Hour), TorrentTimeoutAction: config.TimeoutNone}, nil)
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	got := h.get(t, c.ID)
+	h.client.mu.Lock()
+	h.client.items[got.DownloadID].State = download.StateFailed
+	h.client.items[got.DownloadID].Message = "qbittorrent reports state error"
+	h.client.mu.Unlock()
+	*h.now = h.now.Add(2 * time.Hour) // past download_timeout, kept by torrent_timeout_action
+	h.e.Tick(ctx)
+	got = h.get(t, c.ID)
+	if got.Status != store.StatusDownloading || !strings.Contains(got.Reason, "state error") || len(h.client.removed) != 0 {
+		t.Fatalf("expected the errored torrent to be kept and waited on, got %s (%s), removed %v", got.Status, got.Reason, h.client.removed)
+	}
+	if _, blocked, _ := h.e.store.Blocked(ctx, "sonarr", c.Title); blocked {
+		t.Fatal("errored torrent should not be blocklisted")
+	}
+	h.client.finishAll() // the error cleared
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusImported {
+		t.Fatalf("recovered torrent should import, got %s (%s)", got.Status, got.Reason)
 	}
 }
 
@@ -1185,7 +1246,8 @@ func TestTorrentTimeoutAction(t *testing.T) {
 		progress float64
 		failed   bool
 	}{
-		{"", 0.5, true},
+		{"", 0, true},
+		{"", 0.5, false}, // the default is delete_if_empty
 		{config.TimeoutDelete, 0.5, true},
 		{config.TimeoutDeleteIfEmpty, 0, true},
 		{config.TimeoutDeleteIfEmpty, 0.5, false},

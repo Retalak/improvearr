@@ -187,7 +187,7 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         path: ['torrent_timeout_action'],
         label: 'Torrent timeout action',
         kind: 'select',
-        def: 'delete',
+        def: 'delete_if_empty',
         options: [
           { value: 'delete', label: 'Delete and blocklist' },
           { value: 'delete_if_empty', label: 'Delete and blocklist if stalled at 0%' },
@@ -201,6 +201,17 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         kind: 'bool',
         def: false,
         help: 'Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed.',
+      },
+      {
+        path: ['reject_action'],
+        label: 'Reject action',
+        kind: 'select',
+        def: 'keep',
+        options: [
+          { value: 'keep', label: 'Keep the download' },
+          { value: 'delete', label: 'Delete the download and its files' },
+        ],
+        help: 'What Reject does to a download improvearr already started. “Keep the download” only rejects the release in improvearr and leaves the download client alone.',
       },
     ],
   },

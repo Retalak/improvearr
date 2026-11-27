@@ -59,6 +59,7 @@ sonarr:
     # mode: import            # import (default) | push
     # dry_run: false          # override the global dry_run for this instance
     # import_mode: auto       # auto (torrent: copy/hardlink, usenet: move) | copy | move
+    #                         # (move also removes the torrent from the client: it can't seed)
     # torrent_client: qbittorrent   # default: first client of that kind
     # usenet_client: sabnzbd
     # rules:                  # optional per-instance overrides of the global rules
@@ -157,14 +158,19 @@ rules:
   # Fail and blocklist downloads that have not finished in this time (0 = never).
   download_timeout: 24h
 
-  # What to do with a torrent that reaches download_timeout: delete (default; remove
-  # and blocklist) | delete_if_empty (remove and blocklist only if stalled at 0%;
-  # otherwise keep waiting) | none (keep waiting). Usenet downloads are always removed.
-  torrent_timeout_action: delete_if_empty   # avoid hnr
+  # What to do with a torrent that reaches download_timeout: delete (remove and
+  # blocklist) | delete_if_empty (default; remove and blocklist only if stalled at
+  # 0%, otherwise keep waiting, which avoids hit-and-runs) | none (keep waiting).
+  # Usenet downloads are always removed.
+  torrent_timeout_action: delete_if_empty
 
   # Remove torrents from the client after import (default false: keep seeding;
   # the library copy is a hardlink when Sonarr/Radarr's "Use Hardlinks" is on).
   remove_after_import: false
+
+  # What Reject in the UI does to a download improvearr already started:
+  # keep (default; leave it in the download client) | delete (remove it and its files).
+  reject_action: keep
 
   # Releases for items with no file: ignore (default; the *arr's own RSS handles them)
   # | passthrough (push them straight to the *arr). With ignore, a release that beats a
