@@ -71,6 +71,14 @@ sonarr: [{name: s, url: http://s, api_key: k, mode: push}]`)); err == nil {
 	if err != nil || cfg.Rules.TorrentTimeoutAction != TimeoutDelete || cfg.Sonarr[0].Rules.TorrentTimeoutAction != TimeoutDeleteIfEmpty {
 		t.Fatalf("torrent_timeout_action default/override: %v %+v", err, cfg)
 	}
+	if _, err := Load(write(`rules: {reject_action: sometimes}
+sonarr: [{name: s, url: http://s, api_key: k, mode: push}]`)); err == nil {
+		t.Fatal("unknown reject_action should fail")
+	}
+	cfg, err = Load(write(`sonarr: [{name: s, url: http://s, api_key: k, mode: push, rules: {reject_action: delete}}]`))
+	if err != nil || cfg.Rules.RejectAction != RejectKeep || cfg.Sonarr[0].Rules.RejectAction != RejectDelete {
+		t.Fatalf("reject_action default/override: %v %+v", err, cfg)
+	}
 }
 
 func TestDryRunOverride(t *testing.T) {

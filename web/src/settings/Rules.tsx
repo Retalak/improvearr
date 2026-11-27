@@ -202,6 +202,17 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         def: false,
         help: 'Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed.',
       },
+      {
+        path: ['reject_action'],
+        label: 'Reject action',
+        kind: 'select',
+        def: 'keep',
+        options: [
+          { value: 'keep', label: 'Keep the download' },
+          { value: 'delete', label: 'Delete the download and its files' },
+        ],
+        help: 'What Reject does to a download improvearr already started. “Keep the download” only rejects the release in improvearr and leaves the download client alone.',
+      },
     ],
   },
   {
