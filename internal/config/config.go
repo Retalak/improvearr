@@ -186,7 +186,7 @@ type Rules struct {
 	// DownloadTimeout fails downloads that have not completed within this time. 0 = never.
 	DownloadTimeout Duration `yaml:"download_timeout" json:"download_timeout"`
 	// TorrentTimeoutAction is what happens to a torrent that reaches DownloadTimeout:
-	// "delete" (default; remove and blocklist it), "delete_if_empty" (remove and
+	// "delete" (remove and blocklist it), "delete_if_empty" (default; remove and
 	// blocklist it only if stalled at 0%; otherwise keep waiting) or "none" (keep
 	// waiting). Usenet downloads are always deleted.
 	TorrentTimeoutAction string `yaml:"torrent_timeout_action" json:"torrent_timeout_action"`
@@ -293,7 +293,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
 		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
-			TorrentTimeoutAction: TimeoutDelete, RejectAction: RejectKeep},
+			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)

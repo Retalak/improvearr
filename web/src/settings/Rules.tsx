@@ -187,7 +187,7 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         path: ['torrent_timeout_action'],
         label: 'Torrent timeout action',
         kind: 'select',
-        def: 'delete',
+        def: 'delete_if_empty',
         options: [
           { value: 'delete', label: 'Delete and blocklist' },
           { value: 'delete_if_empty', label: 'Delete and blocklist if stalled at 0%' },
