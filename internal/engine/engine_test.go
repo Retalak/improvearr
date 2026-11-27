@@ -336,8 +336,8 @@ func TestImportModeRejectedByPreview(t *testing.T) {
 	if got.Status != store.StatusRejected || !strings.Contains(got.Reason, "Sample") {
 		t.Fatalf("expected rejection from preview, got %s (%s)", got.Status, got.Reason)
 	}
-	if len(h.sonarr.imports) != 0 || len(h.client.removed) != 1 {
-		t.Fatalf("expected no import and the download removed (imports=%d removed=%d)", len(h.sonarr.imports), len(h.client.removed))
+	if len(h.sonarr.imports) != 0 || len(h.client.removed) != 0 {
+		t.Fatalf("expected no import and the torrent kept seeding (imports=%d removed=%d)", len(h.sonarr.imports), len(h.client.removed))
 	}
 }
 
