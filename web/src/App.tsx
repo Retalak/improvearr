@@ -329,7 +329,7 @@ export default function App() {
           </button>
         )}
         {['held', 'downloading', 'downloaded'].includes(c.status) && (
-          <button className="danger" onClick={() => act(() => api.reject(c.id))} title="Drop (and delete the download)">
+          <button className="danger" onClick={() => act(() => api.reject(c.id))} title="Drop the release (the download is deleted only if Reject action is set to delete)">
             Reject
           </button>
         )}
