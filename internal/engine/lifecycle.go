@@ -256,7 +256,11 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		return wait(reason)
 	}
 	if len(plan.Files) == 0 {
-		e.removeDownload(ctx, c, true)
+		// Torrents stay in the client to keep seeding (removing them can earn
+		// hit-and-run warnings); only usenet leftovers are cleaned up.
+		if c.Protocol == "usenet" {
+			e.removeDownload(ctx, c, true)
+		}
 		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
 		e.act.Printf(activity.Info, "%s not imported: %s", describe(c), c.Reason)
 		return e.store.Save(ctx, c)
