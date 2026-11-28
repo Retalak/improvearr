@@ -169,6 +169,10 @@ type Rules struct {
 	// DelayBypassFormatScore skips the delay for releases with at least this custom
 	// format score. nil = off. With DelayBypassQuality also set, a release must meet both.
 	DelayBypassFormatScore *int `yaml:"delay_bypass_format_score" json:"delay_bypass_format_score,omitempty"`
+	// FallbackDelay is how long a release held as a fallback waits, after the
+	// release that beat it failed or was rejected, before it takes over its
+	// episodes (import mode). 0 = at once.
+	FallbackDelay Duration `yaml:"fallback_delay" json:"fallback_delay"`
 	// MaxHold drops held candidates that still could not be pushed (schedule/playback)
 	// this long after their delay elapsed. 0 = keep forever.
 	MaxHold Duration `yaml:"max_hold" json:"max_hold"`
@@ -299,7 +303,8 @@ func Parse(raw []byte, name string) (*Config, error) {
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
 		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1, PackMinUpgradePercent: 50,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
-			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep},
+			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep,
+			FallbackDelay: Duration(15 * time.Minute)},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
@@ -444,6 +449,9 @@ func (r Rules) Validate() error {
 	}
 	if r.DelayFactor < MinDelayFactor || r.DelayFactor > MaxDelayFactor {
 		return fmt.Errorf("delay_factor must be between %g and %g, got %g", MinDelayFactor, MaxDelayFactor, r.DelayFactor)
+	}
+	if r.FallbackDelay < 0 {
+		return fmt.Errorf("fallback_delay must not be negative, got %s", r.FallbackDelay.D())
 	}
 	if r.PackMinUpgradePercent < 1 || r.PackMinUpgradePercent > 100 {
 		return fmt.Errorf("pack_min_upgrade_percent must be between 1 and 100, got %d", r.PackMinUpgradePercent)

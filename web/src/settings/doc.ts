@@ -161,7 +161,7 @@ export function validate(doc: Obj): Errors {
 
 function rulesErrors(rules: unknown, base: Path, errs: Errors) {
   if (!isObj(rules)) return
-  for (const k of ['delay', 'max_hold', 'download_timeout']) {
+  for (const k of ['delay', 'max_hold', 'download_timeout', 'fallback_delay']) {
     const v = rules[k]
     if (v != null && v !== '' && !validDuration(String(v)))
       errs[pathKey([...base, k])] = 'Use a duration such as 90m, 6h or 1h30m (no d unit)'
