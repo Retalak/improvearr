@@ -95,6 +95,10 @@ type Candidate struct {
 	// of its group for its items (zero: not waiting). max_hold doesn't count
 	// the time since then.
 	InflightWait time.Time `json:"inflightWait,omitzero"`
+	// DownloadFailed marks a release that failed because of its download
+	// client: it could not be added, vanished, failed or timed out there.
+	// Fallbacks waiting on it take over only after fallback_delay.
+	DownloadFailed bool `json:"downloadFailed,omitempty"`
 }
 
 // Owned returns the items a release is to import: OwnedIDs, or all its items
@@ -148,6 +152,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	owned_ids TEXT NOT NULL DEFAULT '',
 	owned_label TEXT NOT NULL DEFAULT '',
 	inflight_wait INTEGER NOT NULL DEFAULT 0,
+	download_failed INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -207,6 +212,7 @@ func migrate(db *sql.DB) error {
 		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''"},
 		{"candidates", "owned_label", "TEXT NOT NULL DEFAULT ''"},
 		{"candidates", "inflight_wait", "INTEGER NOT NULL DEFAULT 0"},
+		{"candidates", "download_failed", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
@@ -313,16 +319,16 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, download_client=?,
 		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=?, manual=?, owned_ids=?,
-		owned_label=? WHERE id=?`,
+		owned_label=?, download_failed=? WHERE id=?`,
 		c.Status, c.Reason, unixPtr(c.DecidedAt), c.DownloadClient, c.DownloadID, c.DownloadPath, c.Progress,
-		c.CommandID, c.ImportPlan, unix(c.StageAt), c.Manual, owned, c.OwnedLabel, c.ID)
+		c.CommandID, c.ImportPlan, unix(c.StageAt), c.Manual, owned, c.OwnedLabel, c.DownloadFailed, c.ID)
 	return err
 }
 
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label, inflight_wait`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label, inflight_wait, download_failed`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -337,7 +343,7 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel, &wait); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel, &wait, &c.DownloadFailed); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)

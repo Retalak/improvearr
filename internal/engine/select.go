@@ -159,9 +159,10 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 			continue
 		}
 		if !c.InflightWait.IsZero() {
-			// A fallback: the release it waited on failed or was rejected. It
-			// takes over only fallback_delay after that.
-			at, title, ok, err := e.store.LastEndedOverlapping(ctx, c.GroupKey, c.ItemIDs, c.InflightWait)
+			// A fallback whose release it waited on failed because of its
+			// download client takes over only fallback_delay after that. Other
+			// endings (a failed or rejected import, a manual reject) hand over at once.
+			at, title, ok, err := e.store.LastDownloadFailure(ctx, c.GroupKey, c.ItemIDs, c.InflightWait)
 			if err != nil {
 				return err
 			}

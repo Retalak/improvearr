@@ -277,12 +277,11 @@ func (s *Store) EndInflightWait(ctx context.Context, c *Candidate, now time.Time
 	return err
 }
 
-// LastEndedOverlapping returns when a grabbed release of a group that was to
-// import one of itemIDs last failed or was rejected, since since.
-func (s *Store) LastEndedOverlapping(ctx context.Context, groupKey string, itemIDs []int, since time.Time) (time.Time, string, bool, error) {
-	cs, err := s.query(ctx, `WHERE group_key=? AND status IN (?,?) AND decided_at>=?
-		AND (owned_ids<>'' OR download_id<>'') ORDER BY decided_at DESC, id DESC`,
-		groupKey, StatusFailed, StatusRejected, unix(since))
+// LastDownloadFailure returns when a release of a group that was to import
+// one of itemIDs last failed because of its download client, since since.
+func (s *Store) LastDownloadFailure(ctx context.Context, groupKey string, itemIDs []int, since time.Time) (time.Time, string, bool, error) {
+	cs, err := s.query(ctx, `WHERE group_key=? AND status=? AND download_failed=1 AND decided_at>=?
+		ORDER BY decided_at DESC, id DESC`, groupKey, StatusFailed, unix(since))
 	if err != nil {
 		return time.Time{}, "", false, err
 	}

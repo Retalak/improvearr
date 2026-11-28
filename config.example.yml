@@ -132,8 +132,10 @@ rules:
   # delay_bypass_format_score: 1000
 
   # In import mode, releases beaten by a better one in the same hold stay held as fallbacks.
-  # When the release that beat them fails or is rejected, wait this long before a fallback
-  # takes over its episodes. 0 = at once; default 15m.
+  # When the release that beat them fails because of the download client (couldn't be added,
+  # disappeared, failed or hit download_timeout), wait this long before a fallback takes over
+  # its episodes. A failed or rejected import, or a manual reject, hands over at once.
+  # 0 = at once; default 15m.
   # fallback_delay: 15m
 
   # Give up on held releases still blocked by the download schedule this long after their delay.

@@ -120,7 +120,7 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         kind: 'duration',
         def: '15m',
         placeholder: '15m',
-        help: 'In import mode, releases beaten by a better one in the same hold stay held as fallbacks. When the release that beat them fails or is rejected, wait this long before a fallback takes over its episodes. 0 = at once.',
+        help: 'In import mode, releases beaten by a better one in the same hold stay held as fallbacks. When the release that beat them fails because of the download client (it couldn’t be added, disappeared, failed or hit the download timeout), wait this long before a fallback takes over its episodes. A failed or rejected import, or a manual reject, hands over at once. 0 = at once.',
       },
       {
         path: ['max_hold'],
