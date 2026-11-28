@@ -97,6 +97,31 @@ func TestRadarrCurrentFilesWithoutHasFile(t *testing.T) {
 	}
 }
 
+// Sonarr rejects repeated episodeIds, so each is sent once even when several
+// download files match the same episode.
+func TestSonarrCurrentFilesDedupesIDs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids := r.URL.Query()["episodeIds"]
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if seen[id] {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"Expected query to return 2 rows but returned 1"}`))
+				return
+			}
+			seen[id] = true
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":7,"hasFile":true,"episodeFileId":70}]`))
+	}))
+	defer srv.Close()
+	c := New("sonarr", Sonarr, srv.URL, "k")
+	got, err := c.CurrentFiles(context.Background(), []int{7, 7})
+	if err != nil || got[7] != 70 {
+		t.Fatalf("got %v, err %v", got, err)
+	}
+}
+
 // After the API key is rejected the client sends nothing more.
 func TestRejectedAPIKeyIsNotRetried(t *testing.T) {
 	hits := 0

@@ -143,8 +143,21 @@ func (c *Client) CommandStatus(ctx context.Context, id int) (status, message str
 }
 
 // CurrentFiles returns the current file ID (0 = no file) for each episode/movie ID.
+// Duplicate IDs are fine: they are asked for once.
 func (c *Client) CurrentFiles(ctx context.Context, itemIDs []int) (map[int]int, error) {
 	out := map[int]int{}
+	// Sonarr's /episode?episodeIds= fails with "Expected query to return N rows
+	// but returned M" when an ID repeats, which happens when several files in a
+	// download match the same episode.
+	seen := map[int]bool{}
+	unique := itemIDs[:0:0]
+	for _, id := range itemIDs {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	itemIDs = unique
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
