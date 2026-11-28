@@ -214,7 +214,7 @@ How improvearr evaluates, holds, downloads and imports releases, why you can tur
 
 1. **Download client category.** improvearr creates the `improvearr` category in qBittorrent if it's missing. In SABnzbd, create the category yourself. Its folder must be reachable from Sonarr/Radarr's containers, but **don't** set it as the category in any *arr download client.
 2. **Path mappings.** If qBittorrent/SABnzbd see the downloads under a different path than Sonarr/Radarr do, add `path_mappings` to the client. A mapping can be limited to one instance.
-3. **Quality profiles.** Turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS on.
+3. **Quality profiles.** Turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS and autobrr pushes on for initial releases.
 4. **Hardlinks.** Turn on *Settings → Media Management → Use Hardlinks instead of Copy* in Sonarr/Radarr, so imported torrents keep seeding without taking extra space.
 5. **Sources.** Point improvearr at Prowlarr (polling) and/or autobrr (below). Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
 
