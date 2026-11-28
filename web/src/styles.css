@@ -389,3 +389,14 @@ input[type=time].input { width: auto; }
 .tag-chip.flagged { background: rgba(255,165,0,.18); color: var(--warn); }
 .panel label.check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; font-size: 13px; line-height: 1.4; cursor: pointer; }
 .panel label.check input { margin-top: 2px; }
+
+/* Page controls under the release lists. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+.pager-pages { display: flex; align-items: center; gap: 4px; }
+.pager-pages span { padding: 0 6px; color: var(--text); white-space: nowrap; }
+.pager button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 3px; min-width: 30px; padding: 3px 8px; cursor: pointer; }
+.pager button:hover:not(:disabled) { background: var(--border); }
+.pager button:disabled { opacity: .4; cursor: default; }
+.pager button:focus-visible, .pager select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pager select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; margin-left: 4px; }
+@media (max-width: 700px) { .pager { justify-content: center; } }

@@ -325,17 +325,90 @@ func (s *Store) query(ctx context.Context, where string, args ...any) ([]Candida
 
 // List returns candidates, newest first, optionally filtered by statuses.
 func (s *Store) List(ctx context.Context, statuses []Status, limit int) ([]Candidate, error) {
+	cs, _, err := s.Page(ctx, PageOpts{Statuses: statuses, Limit: limit})
+	return cs, err
+}
+
+// PageOpts selects one page of candidates for Page.
+type PageOpts struct {
+	Statuses []Status // empty: every status
+	Limit    int      // entries per page; <= 0 or > 1000 means 200
+	Offset   int      // entries to skip
+	// Grouped counts and pages by entry rather than by release: the releases
+	// sharing a group key are one entry, and a page never splits a group.
+	Grouped bool
+}
+
+// entryKey is the SQL for a candidate's entry: its group, or the release alone
+// when it has no group key (as the web UI groups the queue).
+const entryKey = `CASE WHEN group_key='' THEN '#'||id ELSE group_key END`
+
+// Page returns one page of candidates, newest first, and the total number of
+// entries (releases, or groups and lone releases when Grouped) matching opts.
+// Grouped, the releases of an entry are adjacent and entries are ordered by
+// their newest release.
+func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, error) {
+	limit := opts.Limit
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	where, args := "", []any{}
-	if len(statuses) > 0 {
-		where = `WHERE status IN (` + placeholders(len(statuses)) + `)`
-		for _, st := range statuses {
-			args = append(args, st)
+	offset := max(opts.Offset, 0)
+	where, args := statusWhere(opts.Statuses)
+	total, err := s.countEntries(ctx, where, args, opts.Grouped)
+	if err != nil {
+		return nil, 0, err
+	}
+	var cs []Candidate
+	if opts.Grouped {
+		q := `WITH page AS (SELECT ` + entryKey + ` AS k, MAX(id) AS newest FROM candidates ` + where +
+			` GROUP BY k ORDER BY newest DESC LIMIT ? OFFSET ?)
+			SELECT ` + cols + ` FROM candidates JOIN page ON ` + entryKey + `=page.k ` + where +
+			` ORDER BY page.newest DESC, id DESC`
+		qa := append(append(append([]any{}, args...), limit, offset), args...)
+		rows, err := s.db.QueryContext(ctx, q, qa...)
+		if err != nil {
+			return nil, 0, err
+		}
+		cs, err = scan(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+	} else {
+		cs, err = s.query(ctx, where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+		if err != nil {
+			return nil, 0, err
 		}
 	}
-	return s.query(ctx, where+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+	return cs, total, nil
+}
+
+// CountEntries returns the number of entries with one of statuses (every
+// status if empty): groups count once, and releases without a group key count
+// alone.
+func (s *Store) CountEntries(ctx context.Context, statuses ...Status) (int, error) {
+	where, args := statusWhere(statuses)
+	return s.countEntries(ctx, where, args, true)
+}
+
+func (s *Store) countEntries(ctx context.Context, where string, args []any, grouped bool) (int, error) {
+	what := `COUNT(*)`
+	if grouped {
+		what = `COUNT(DISTINCT ` + entryKey + `)`
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT `+what+` FROM candidates `+where, args...).Scan(&n)
+	return n, err
+}
+
+func statusWhere(statuses []Status) (string, []any) {
+	if len(statuses) == 0 {
+		return "", nil
+	}
+	args := make([]any, len(statuses))
+	for i, st := range statuses {
+		args[i] = st
+	}
+	return `WHERE status IN (` + placeholders(len(statuses)) + `)`, args
 }
 
 func placeholders(n int) string {
