@@ -48,6 +48,7 @@ export interface Candidate {
   size: number
   publishDate: string
   mediaTitle: string
+  itemIds: number[] | null
   itemLabel: string
   quality: string
   qualityRank: number

@@ -502,6 +502,12 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 	if err != nil {
 		return nil, err
 	}
+	if ev.ok && !blocked {
+		// Join the hold of any release sharing an item with this one.
+		if err := e.joinCluster(ctx, c); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case blocked:
 		c.Status, c.Reason = store.StatusRejected, "blocklisted: "+blockReason
@@ -522,7 +528,7 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 		}
 		delay, factor := scaledDelay(rules, ev)
 		c.HoldUntil, c.DelayFactor = now.Add(delay), factor
-		// Join an existing hold for the same item(s) so the delay runs from the first release.
+		// Join the cluster's hold so the delay runs from its first release.
 		if t, f, ok, err := e.store.GroupHoldUntil(ctx, c.GroupKey); err != nil {
 			return nil, err
 		} else if ok {
@@ -556,6 +562,22 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 			c.Quality, c.FormatScore, c.HoldUntil.Format("2006-01-02 15:04"))
 	}
 	return c, nil
+}
+
+// joinCluster sets c's group key to that of the cluster it belongs to: the
+// held and in-flight releases sharing an item with it, merging their groups if
+// c is the first to link them. With none, c starts a cluster of its own.
+func (e *Engine) joinCluster(ctx context.Context, c *store.Candidate) error {
+	related, err := e.store.RelatedGroups(ctx, c.Instance, c.ItemIDs)
+	if err != nil {
+		return err
+	}
+	if len(related) == 0 {
+		c.GroupKey, err = e.store.FreeGroupKey(ctx, c.GroupKey)
+		return err
+	}
+	c.GroupKey = related[0]
+	return e.store.MergeGroups(ctx, related[0], related[1:])
 }
 
 // Run processes holds and in-flight downloads every interval until ctx is cancelled.
@@ -730,8 +752,12 @@ func (e *Engine) Force(ctx context.Context, id int64) (*store.Candidate, error) 
 	}
 	switch c.Status {
 	case store.StatusHeld:
-		if busy, err := e.store.GroupBusy(ctx, c.GroupKey); err != nil || busy {
-			return nil, errors.Join(err, errors.New("another release for this item is already in flight"))
+		inflight, err := e.store.GroupInFlight(ctx, c.GroupKey)
+		if err != nil {
+			return nil, err
+		}
+		if overlaps(itemsOf(inflight), c.ItemIDs) {
+			return nil, errors.New("another release for this item is already in flight")
 		}
 		c.Manual = true // saved by grab
 		if _, err := e.grab(ctx, inst, c, strings.HasPrefix(c.GroupKey, "missing:")); err != nil {
