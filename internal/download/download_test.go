@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +68,8 @@ func TestMapPath(t *testing.T) {
 func TestQBittorrent(t *testing.T) {
 	hash, _ := InfoHash(torrentFile)
 	var added struct{ category, tags string }
+	adds := 0
+	torrents := map[string]string{} // hash → category
 	loggedIn := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -98,19 +101,29 @@ func TestQBittorrent(t *testing.T) {
 			if err := r.ParseMultipartForm(1 << 20); err != nil {
 				t.Errorf("parse multipart: %v", err)
 			}
+			adds++
 			added.category, added.tags = r.FormValue("category"), r.FormValue("tags")
 			if f, _, err := r.FormFile("torrents"); err == nil {
 				b, _ := io.ReadAll(f)
 				if string(b) != string(torrentFile) {
 					t.Error("uploaded torrent differs")
 				}
-			} else if !strings.HasPrefix(r.FormValue("urls"), "magnet:") {
+				torrents[hash] = added.category
+			} else if h, err := MagnetHash(r.FormValue("urls")); err == nil {
+				torrents[h] = added.category
+			} else {
 				t.Error("expected a torrent file or magnet url")
 			}
 			_, _ = w.Write([]byte("Ok."))
 		case "/api/v2/torrents/info":
+			h := r.URL.Query().Get("hashes")
+			cat, ok := torrents[h]
+			if !ok {
+				_, _ = w.Write([]byte("[]"))
+				return
+			}
 			_ = json.NewEncoder(w).Encode([]map[string]any{{
-				"hash": r.URL.Query().Get("hashes"), "name": "Show.S01E01", "state": "stalledUP", "progress": 1.0,
+				"hash": h, "name": "Show.S01E01", "state": "stalledUP", "progress": 1.0, "category": cat,
 				"content_path": "/downloads/improvearr/Show.S01E01",
 			}})
 		case "/api/v2/torrents/delete":
@@ -143,6 +156,16 @@ func TestQBittorrent(t *testing.T) {
 	}
 	if err := c.Remove(ctx, hash, true); err != nil {
 		t.Fatal(err)
+	}
+
+	// A torrent already in improvearr's category is its own: tracked, not re-added.
+	if id, err := c.Add(ctx, Release{Title: "Show.S01E01", DownloadURL: srv.URL + "/torrent"}); err != nil || id != hash || adds != 2 {
+		t.Fatalf("own torrent: got %q %v after %d adds", id, err, adds)
+	}
+	// One in another category is someone else's, e.g. the *arr's own grab.
+	torrents[hash] = "sonarr"
+	if _, err := c.Add(ctx, Release{Title: "Show.S01E01", DownloadURL: srv.URL + "/torrent"}); !errors.Is(err, ErrAlreadyInClient) || adds != 2 {
+		t.Fatalf("someone else's torrent: got %v after %d adds", err, adds)
 	}
 }
 

@@ -176,6 +176,7 @@ type fakeClient struct {
 	items   map[string]*download.Item
 	removed []string
 	pingErr error
+	addErr  error
 }
 
 func (c *fakeClient) Name() string     { return "qbit" }
@@ -183,6 +184,9 @@ func (c *fakeClient) Protocol() string { return "torrent" }
 func (c *fakeClient) Add(_ context.Context, r download.Release) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.addErr != nil {
+		return "", c.addErr
+	}
 	id := "hash-" + r.Title
 	c.items[id] = &download.Item{ID: id, State: download.StateDownloading, ContentPath: "/downloads/improvearr/" + r.Title}
 	return id, nil
@@ -1371,5 +1375,68 @@ func TestRepacksNotPreferred(t *testing.T) {
 	good := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER.GOOD")
 	if good.Status != store.StatusHeld || good.SkipDelay || !strings.HasPrefix(good.Reason, "repacks not preferred; custom format score") {
 		t.Fatalf("expected a held score upgrade, got %s skip=%v (%s)", good.Status, good.SkipDelay, good.Reason)
+	}
+}
+
+// The *arr grabs propers/repacks itself even with upgrades off. A release for an
+// episode that has a file is judged against the *arr's download too.
+func TestArrUpgradeInQueue(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{RepacksSkipDelay: true}, nil)
+	h.sonarr.queue = []string{"Show.S01E02.720p.WEB-DL.PROPER"}
+
+	if c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER"); c.Status != store.StatusRejected || !strings.HasPrefix(c.Reason, "queued ") {
+		t.Fatalf("the *arr's own repack should beat the same release, got %s (%s)", c.Status, c.Reason)
+	}
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	if c.Status != store.StatusHeld || !strings.Contains(c.Reason, "lands") ||
+		!strings.Contains(c.CurrentLabel, "WEBDL-720p (0), queued WEBDL-720p") {
+		t.Fatalf("an upgrade over both should wait for the *arr's download, got %s (%s; current %s)", c.Status, c.Reason, c.CurrentLabel)
+	}
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusHeld || len(h.client.items) != 0 {
+		t.Fatalf("should not download while the *arr is, got %s (%s)", got.Status, got.Reason)
+	}
+	h.lands()
+	h.e.Tick(ctx)
+	if got := h.get(t, c.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("expected downloading once the *arr's download landed, got %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// "Do not upgrade automatically" stops the *arr taking pushed propers/repacks,
+// but its import still takes them, so in import mode they still count.
+func TestDoNotUpgradeRepacks(t *testing.T) {
+	for _, mode := range []string{"push", "import"} {
+		t.Run(mode, func(t *testing.T) {
+			h := setup(t, mode, config.Rules{RepacksSkipDelay: true}, nil)
+			h.sonarr.profile.UpgradeAllowed = mode == "push"
+			h.sonarr.propers = arr.PropersDoNotUpgrade
+			c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
+			if mode == "push" {
+				if c.Status != store.StatusRejected || !strings.HasPrefix(c.Reason, "repacks not preferred; ") {
+					t.Fatalf("push mode should leave the repack alone, got %s (%s)", c.Status, c.Reason)
+				}
+				return
+			}
+			if c.Status != store.StatusHeld || !c.SkipDelay || strings.Contains(c.Reason, "not preferred") {
+				t.Fatalf("import mode should take the repack, got %s skip=%v (%s)", c.Status, c.SkipDelay, c.Reason)
+			}
+		})
+	}
+}
+
+// A torrent the client already has outside improvearr's category is someone
+// else's: the release is rejected, not tracked, and not counted as a download failure.
+func TestAlreadyInClient(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	h.client.addErr = fmt.Errorf("%w: qbittorrent has this torrent in category %q", download.ErrAlreadyInClient, "sonarr")
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	got := h.get(t, c.ID)
+	if got.Status != store.StatusRejected || got.DownloadFailed || got.DownloadID != "" ||
+		!strings.Contains(got.Reason, `category "sonarr" (probably sonarr's own download)`) {
+		t.Fatalf("expected a rejection, got %s failed=%v id=%q (%s)", got.Status, got.DownloadFailed, got.DownloadID, got.Reason)
 	}
 }

@@ -178,7 +178,7 @@ func (e *Engine) evalOptions(ctx context.Context, inst *Instance) (EvalOptions, 
 	return EvalOptions{
 		MinFormatScoreGain:   inst.Config.Rules.MinFormatScoreGain,
 		IgnoreUpgradeAllowed: inst.importMode(),
-		PropersAndRepacks:    propers,
+		IgnoreRevisions:      ignoreRevisions(propers, inst.importMode()),
 	}, nil
 }
 
@@ -204,8 +204,8 @@ type evaluation struct {
 	need    int
 	repacks []int // those of upgrades for which it is a proper/repack of the existing file
 	repack  bool  // the release is a proper/repack for every item in upgrades
-	// queued names the *arr's own downloads for items that have no file yet. The
-	// release beats them, but must wait for them to land before it is grabbed.
+	// queued names the *arr's own downloads for the items. The release beats
+	// them, but must wait for them to land before it is grabbed.
 	queued []string
 	// fileQualities are the quality IDs of the existing (or queued) files the
 	// release would replace; delay_factor scales the delay by the worst.
@@ -242,7 +242,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		return nil, err
 	}
 
-	// A file the release is judged against: an item's existing file, or a first
+	// A file the release is judged against: an item's existing file, and any
 	// download for it in the *arr's queue.
 	type judgedFile struct {
 		f      *arr.MediaFile
@@ -250,32 +250,26 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		queued string // the queued download's title
 	}
 	files := map[int][]judgedFile{}
-	var noFile []arr.MediaItem
-	for _, item := range parsed.Items {
+	ids := make([]int, len(parsed.Items))
+	for i, item := range parsed.Items {
+		ids[i] = item.ID
 		f, err := c.File(ctx, item)
 		if err != nil {
 			return nil, err
 		}
-		if f == nil {
-			noFile = append(noFile, item)
-			continue
+		if f != nil {
+			files[item.ID] = append(files[item.ID], judgedFile{f: f})
 		}
-		files[item.ID] = append(files[item.ID], judgedFile{f: f})
 	}
-	if len(noFile) > 0 {
-		// The *arr may already be downloading a first file for these: judge the
-		// release against that instead of throwing it out as "no existing file".
-		ids := make([]int, len(noFile))
-		for i, it := range noFile {
-			ids[i] = it.ID
-		}
-		queue, err := c.Queued(ctx, ids...)
-		if err != nil {
-			return nil, err
-		}
-		for _, q := range queue {
-			files[q.ItemID] = append(files[q.ItemID], judgedFile{f: q.File(), what: "queued ", queued: q.Title})
-		}
+	// The *arr may already be downloading a file for these: a first file, or an
+	// upgrade it grabbed itself (it takes propers/repacks even with upgrades off).
+	// The release must beat that too, and wait for it to land.
+	queue, err := c.Queued(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range queue {
+		files[q.ItemID] = append(files[q.ItemID], judgedFile{f: q.File(), what: "queued ", queued: q.Title})
 	}
 
 	// Judge the release episode by episode. An episode counts as upgraded when

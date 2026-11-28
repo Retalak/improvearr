@@ -69,36 +69,95 @@ func TestEvaluateUpgrade(t *testing.T) {
 	}
 }
 
+func TestIgnoreRevisions(t *testing.T) {
+	cases := []struct {
+		setting    string
+		importMode bool
+		want       bool
+	}{
+		{"", false, false}, {"", true, false},
+		{arr.PropersPreferAndUpgrade, false, false}, {arr.PropersPreferAndUpgrade, true, false},
+		{arr.PropersDoNotPrefer, false, true}, {arr.PropersDoNotPrefer, true, true},
+		// The *arr rejects pushed propers/repacks, but its import still takes them.
+		{arr.PropersDoNotUpgrade, false, true}, {arr.PropersDoNotUpgrade, true, false},
+	}
+	for _, c := range cases {
+		if got := ignoreRevisions(c.setting, c.importMode); got != c.want {
+			t.Errorf("ignoreRevisions(%q, import=%v) = %v, want %v", c.setting, c.importMode, got, c.want)
+		}
+	}
+}
+
 func TestEvaluatePropersAndRepacks(t *testing.T) {
 	p := testProfile()
 	cur := file(5, "WEBDL-720p", 20, 1)
 	cases := []struct {
-		name, setting string
-		rel           *arr.ParsedRelease
-		want, repack  bool
-		reason        string
+		name         string
+		ignore       bool
+		rel          *arr.ParsedRelease
+		want, repack bool
+		reason       string
 	}{
-		{"prefer: repack", arr.PropersPreferAndUpgrade, rel(5, "WEBDL-720p", 20, 2), true, true, "proper/repack of the same quality"},
-		{"default: repack", "", rel(5, "WEBDL-720p", 20, 2), true, true, "proper/repack of the same quality"},
-		{"prefer: older revision", arr.PropersPreferAndUpgrade, rel(5, "WEBDL-720p", 50, 0), false, false, "older revision than the existing file"},
-		{"do not prefer: repack", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 20, 2), false, false,
+		{"repack", false, rel(5, "WEBDL-720p", 20, 2), true, true, "proper/repack of the same quality"},
+		{"older revision", false, rel(5, "WEBDL-720p", 50, 0), false, false, "older revision than the existing file"},
+		{"newer revision of another quality in the group", false, rel(14, "WEBRip-720p", 20, 2), true, false,
+			"newer revision of an equal quality (WEBDL-720p → WEBRip-720p)"},
+		{"ignored: repack", true, rel(5, "WEBDL-720p", 20, 2), false, false,
 			"repacks not preferred; custom format score gain +0 is below the required 10"},
-		{"do not prefer: repack with score gain", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 40, 2), true, false,
+		{"ignored: repack with score gain", true, rel(5, "WEBDL-720p", 40, 2), true, false,
 			"repacks not preferred; custom format score 20 → 40 (+20)"},
-		{"do not upgrade: repack", arr.PropersDoNotUpgrade, rel(5, "WEBDL-720p", 20, 2), false, false,
-			"repacks not preferred; custom format score gain +0 is below the required 10"},
-		{"do not prefer: older revision with score gain", arr.PropersDoNotPrefer, rel(5, "WEBDL-720p", 40, 0), true, false,
+		{"ignored: older revision with score gain", true, rel(5, "WEBDL-720p", 40, 0), true, false,
 			"custom format score 20 → 40 (+20)"},
-		{"do not prefer: better quality", arr.PropersDoNotPrefer, rel(3, "WEBDL-1080p", 0, 2), true, false,
+		{"ignored: better quality", true, rel(3, "WEBDL-1080p", 0, 2), true, false,
 			"better quality WEBDL-1080p > WEBDL-720p (score drops 20 → 0)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			v := EvaluateUpgrade(p, cur, c.rel, EvalOptions{PropersAndRepacks: c.setting})
+			v := EvaluateUpgrade(p, cur, c.rel, EvalOptions{IgnoreRevisions: c.ignore})
 			got := noteRepacks(v.RepackNotPreferred, v.Reason)
 			if v.Upgrade != c.want || v.Repack != c.repack || got != c.reason {
 				t.Fatalf("got upgrade=%v repack=%v %q, want %v %v %q", v.Upgrade, v.Repack, got, c.want, c.repack, c.reason)
 			}
 		})
+	}
+}
+
+// The *arrs take a proper/repack of the exact quality past the cutoff and with
+// upgrades off; improvearr has to as well.
+func TestEvaluateRepackExemptions(t *testing.T) {
+	p := testProfile()
+	atCutoff := file(3, "WEBDL-1080p", 100, 1)
+	if v := EvaluateUpgrade(p, atCutoff, rel(3, "WEBDL-1080p", 100, 2), EvalOptions{}); !v.Upgrade || !v.Repack {
+		t.Fatalf("a repack of a file at cutoff should be an upgrade, got %+v", v)
+	}
+	if v := EvaluateUpgrade(p, atCutoff, rel(3, "WEBDL-1080p", 100, 2), EvalOptions{IgnoreRevisions: true}); v.Upgrade {
+		t.Fatalf("with revisions ignored the cutoff applies, got %+v", v)
+	}
+
+	p.UpgradeAllowed = false
+	cur := file(5, "WEBDL-720p", 0, 1)
+	if v := EvaluateUpgrade(p, cur, rel(5, "WEBDL-720p", 0, 2), EvalOptions{}); !v.Upgrade || !v.Repack {
+		t.Fatalf("a repack should pass with upgrades off, got %+v", v)
+	}
+	if v := EvaluateUpgrade(p, cur, rel(14, "WEBRip-720p", 0, 2), EvalOptions{}); v.Upgrade {
+		t.Fatalf("a newer revision of another quality is an ordinary upgrade, blocked with upgrades off, got %+v", v)
+	}
+	if v := EvaluateUpgrade(p, cur, rel(5, "WEBDL-720p", 0, 2), EvalOptions{IgnoreRevisions: true}); v.Upgrade {
+		t.Fatalf("with revisions ignored, upgrades off blocks a repack, got %+v", v)
+	}
+}
+
+// Revisions order by Real first, then Version, as in the *arrs.
+func TestEvaluateRevisionOrder(t *testing.T) {
+	p := testProfile()
+	cur := file(5, "WEBDL-720p", 0, 1)
+	cur.Quality.Revision.Real = 1
+	if v := EvaluateUpgrade(p, cur, rel(5, "WEBDL-720p", 0, 2), EvalOptions{}); v.Upgrade {
+		t.Fatalf("a higher version with a lower real is older, got %+v", v)
+	}
+	r := rel(5, "WEBDL-720p", 0, 1)
+	r.Quality.Revision.Real = 2
+	if v := EvaluateUpgrade(p, cur, r, EvalOptions{}); !v.Upgrade || !v.Repack {
+		t.Fatalf("a higher real is newer, got %+v", v)
 	}
 }

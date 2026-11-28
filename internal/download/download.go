@@ -5,6 +5,7 @@ package download
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -38,6 +39,12 @@ type Release struct {
 	DownloadURL string
 	MagnetURL   string
 }
+
+// ErrAlreadyInClient means the download client already has the release outside
+// improvearr's category: someone else's download, usually the *arr's own grab.
+// improvearr must not take it over, or it would import and remove what the
+// *arr is still tracking.
+var ErrAlreadyInClient = errors.New("already in the download client")
 
 type Client interface {
 	Name() string

@@ -318,6 +318,12 @@ func (e *Engine) begin(ctx context.Context, inst *Instance, c *store.Candidate, 
 		return false, e.store.Save(ctx, c)
 	}
 	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
+	if errors.Is(err, download.ErrAlreadyInClient) {
+		// Not a download failure: the release is fine, but someone else has it.
+		e.decide(c, store.StatusRejected, err.Error()+" (probably "+inst.Config.Name+"'s own download)")
+		e.act.Printf(activity.Info, "%s: %s", describe(c), c.Reason)
+		return false, e.store.Save(ctx, c)
+	}
 	if err != nil {
 		e.decide(c, store.StatusFailed, "sending to "+client.Name()+": "+err.Error())
 		c.DownloadFailed = true
@@ -390,7 +396,7 @@ func (e *Engine) startQueueWait(ctx context.Context, inst *Instance, c *store.Ca
 }
 
 // queueWait reports whether a group must keep waiting for the *arr's own
-// download of an item that had no file. Once that download is gone from the
+// download of one of its items. Once that download is gone from the
 // queue (imported, failed or removed), the wait ends: max_hold resumes where
 // it paused, and the releases are re-checked against whatever file there is.
 func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, held []store.Candidate) (bool, error) {
