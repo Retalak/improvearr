@@ -42,21 +42,24 @@ const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 // The server labels the existing file "Quality (score)", e.g. "WEBDL-1080p (35), HDTV-720p (0)".
 const signScores = (s: string) => s.replace(/\((\d+)\)/g, (m, n) => (+n > 0 ? `(+${n})` : m))
 // The release's current file(s): one "Quality (score)" per episode, so a season pack repeats the same
-// entry many times. Identical entries collapse into one with a count; the full list stays on hover.
+// entry many times. Identical entries collapse into one with a count; the full list opens as a tip
+// (hover, tap or focus) when anything was collapsed.
 function Current({ label }: { label: string }) {
   if (!label) return <>—</>
   const all = signScores(label).split(', ')
   const counts = new Map<string, number>()
   for (const q of all) counts.set(q, (counts.get(q) ?? 0) + 1)
-  return (
-    <span className="cur-list" title={counts.size < all.length ? all.join('\n') : undefined}>
-      {[...counts].map(([q, n]) => (
-        <span key={q} className="cur">
-          {q}
-          {n > 1 && <span className="cur-n"> ×{n}</span>}
-        </span>
-      ))}
+  const list = [...counts].map(([q, n]) => (
+    <span key={q} className="cur">
+      {q}
+      {n > 1 && <span className="cur-n"> ×{n}</span>}
     </span>
+  ))
+  if (counts.size === all.length) return <span className="cur-list">{list}</span>
+  return (
+    <Tooltip className="cur-list collapsed" tip={<span className="service-tip">{all.join('\n')}</span>}>
+      {list}
+    </Tooltip>
   )
 }
 const fmtTime = (s?: string) => (s && !s.startsWith('0001') ? new Date(s).toLocaleString() : '—')
