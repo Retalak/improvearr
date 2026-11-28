@@ -69,21 +69,21 @@ func TestEvaluateUpgrade(t *testing.T) {
 	}
 }
 
-func TestIgnoreRevisions(t *testing.T) {
+func TestRevisionRules(t *testing.T) {
 	cases := []struct {
-		setting    string
-		importMode bool
-		want       bool
+		setting        string
+		importMode     bool
+		ignore, refuse bool
 	}{
-		{"", false, false}, {"", true, false},
-		{arr.PropersPreferAndUpgrade, false, false}, {arr.PropersPreferAndUpgrade, true, false},
-		{arr.PropersDoNotPrefer, false, true}, {arr.PropersDoNotPrefer, true, true},
-		// The *arr rejects pushed propers/repacks, but its import still takes them.
-		{arr.PropersDoNotUpgrade, false, true}, {arr.PropersDoNotUpgrade, true, false},
+		{"", false, false, false}, {"", true, false, false},
+		{arr.PropersPreferAndUpgrade, false, false, false}, {arr.PropersPreferAndUpgrade, true, false, false},
+		{arr.PropersDoNotPrefer, false, true, false}, {arr.PropersDoNotPrefer, true, true, false},
+		// The *arr refuses pushed propers/repacks, but its import still takes them.
+		{arr.PropersDoNotUpgrade, false, true, true}, {arr.PropersDoNotUpgrade, true, false, false},
 	}
 	for _, c := range cases {
-		if got := ignoreRevisions(c.setting, c.importMode); got != c.want {
-			t.Errorf("ignoreRevisions(%q, import=%v) = %v, want %v", c.setting, c.importMode, got, c.want)
+		if ignore, refuse := revisionRules(c.setting, c.importMode); ignore != c.ignore || refuse != c.refuse {
+			t.Errorf("revisionRules(%q, import=%v) = %v, %v, want %v, %v", c.setting, c.importMode, ignore, refuse, c.ignore, c.refuse)
 		}
 	}
 }
@@ -159,5 +159,60 @@ func TestEvaluateRevisionOrder(t *testing.T) {
 	r.Quality.Revision.Real = 2
 	if v := EvaluateUpgrade(p, cur, r, EvalOptions{}); !v.Upgrade || !v.Repack {
 		t.Fatalf("a higher real is newer, got %+v", v)
+	}
+}
+
+// Like the *arrs, a REPACK is only taken from the existing file's release group,
+// when both are known. A PROPER needs no match.
+func TestEvaluateRepackReleaseGroup(t *testing.T) {
+	p := testProfile()
+	withGroup := func(f *arr.MediaFile, g string) *arr.MediaFile { f.ReleaseGroup = g; return f }
+	repack := func(g string) *arr.ParsedRelease {
+		r := rel(5, "WEBDL-720p", 0, 2)
+		r.Quality.Revision.IsRepack, r.ReleaseGroup = true, g
+		return r
+	}
+	proper := rel(5, "WEBDL-720p", 0, 2)
+	proper.ReleaseGroup = "OTHER"
+	queued := file(5, "WEBDL-720p", 0, 1)
+	queued.Queued = true
+	cases := []struct {
+		name   string
+		cur    *arr.MediaFile
+		rel    *arr.ParsedRelease
+		opts   EvalOptions
+		want   bool
+		reason string
+	}{
+		{"same group", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), repack("flux"), EvalOptions{}, true, "proper/repack of the same quality"},
+		{"different group", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), repack("NTb"), EvalOptions{}, false,
+			"repack from a different release group (NTb; existing file is FLUX)"},
+		{"file group unknown", file(5, "WEBDL-720p", 0, 1), repack("NTb"), EvalOptions{}, false,
+			"repack, but the release group of the existing file is unknown"},
+		{"release group unknown", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), repack(""), EvalOptions{}, false,
+			"repack, but the release group of this release is unknown"},
+		{"proper from another group", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), proper, EvalOptions{}, true, "proper/repack of the same quality"},
+		{"queued download: no group to match", queued, repack("NTb"), EvalOptions{}, true, "proper/repack of the same quality"},
+		{"revisions ignored: no group check", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), repack("NTb"), EvalOptions{IgnoreRevisions: true}, false,
+			"repacks not preferred; custom format score gain +0 is below the required 10"},
+		{"refused", withGroup(file(5, "WEBDL-720p", 0, 1), "FLUX"), repack("FLUX"), EvalOptions{IgnoreRevisions: true, RefuseRepacks: true}, false,
+			"repacks not preferred; proper/repack downloading is disabled"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := EvaluateUpgrade(p, c.cur, c.rel, c.opts)
+			if got := noteRepacks(v.RepackNotPreferred, v.Reason); v.Upgrade != c.want || got != c.reason {
+				t.Fatalf("got %v %q, want %v %q", v.Upgrade, got, c.want, c.reason)
+			}
+		})
+	}
+}
+
+// A newer revision refused by the *arr stays refused whatever its score.
+func TestEvaluateRefuseRepacksIgnoresScore(t *testing.T) {
+	v := EvaluateUpgrade(testProfile(), file(5, "WEBDL-720p", 0, 1), rel(5, "WEBDL-720p", 50, 2),
+		EvalOptions{IgnoreRevisions: true, RefuseRepacks: true})
+	if v.Upgrade || !v.RepackNotPreferred {
+		t.Fatalf("expected a refusal, got %+v", v)
 	}
 }

@@ -41,6 +41,7 @@ type fakeSonarr struct {
 	down      bool     // every request fails with 500
 	queue     []string // titles of the *arr's own queued downloads for the episode
 	propers   string   // "Propers and Repacks" setting; "" means the default
+	fileGroup string   // release group of the current file
 }
 
 func newFakeSonarr() *fakeSonarr {
@@ -54,9 +55,10 @@ func qualityFor(title string) (int, string) {
 	return 5, "WEBDL-720p"
 }
 
-// revisionFor gives titles containing "PROPER" revision 2 (a proper of the same quality).
+// revisionFor gives titles containing "PROPER" or "REPACK" revision 2 (a
+// proper/repack of the same quality).
 func revisionFor(title string) int {
-	if strings.Contains(title, "PROPER") {
+	if strings.Contains(title, "PROPER") || strings.Contains(title, "REPACK") {
 		return 2
 	}
 	return 1
@@ -64,6 +66,22 @@ func revisionFor(title string) int {
 
 func qualityJSON(id int, name string, rev int) map[string]any {
 	return map[string]any{"quality": map[string]any{"id": id, "name": name}, "revision": map[string]any{"version": rev}}
+}
+
+// releaseQualityJSON is qualityJSON for a release title, flagging a REPACK.
+func releaseQualityJSON(title string) map[string]any {
+	qid, qname := qualityFor(title)
+	q := qualityJSON(qid, qname, revisionFor(title))
+	q["revision"].(map[string]any)["isRepack"] = strings.Contains(title, "REPACK")
+	return q
+}
+
+// groupFor is the release group after the last "-" in a title, if any.
+func groupFor(title string) string {
+	if i := strings.LastIndex(title, "-"); i >= 0 {
+		return title[i+1:]
+	}
+	return ""
 }
 
 func scoreFor(title string) int {
@@ -95,10 +113,9 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname, 1)}, "episodes": []any{}})
 	case r.URL.Path == "/api/v3/parse":
 		title := r.URL.Query().Get("title")
-		qid, qname := qualityFor(title)
 		_ = enc.Encode(map[string]any{
 			"title":             title,
-			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname, revisionFor(title))},
+			"parsedEpisodeInfo": map[string]any{"quality": releaseQualityJSON(title), "releaseGroup": groupFor(title)},
 			"series":            map[string]any{"id": 1, "title": "Show", "tvdbId": 42, "qualityProfileId": 1},
 			"episodes":          []any{map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}},
 			"customFormatScore": scoreFor(title),
@@ -106,7 +123,7 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/v3/episodefile/"):
 		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/v3/episodefile/"))
 		qid, _ := qualityFor(f.fileQual)
-		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual, 1), "customFormatScore": 0})
+		_ = enc.Encode(map[string]any{"id": id, "quality": qualityJSON(qid, f.fileQual, 1), "customFormatScore": 0, "releaseGroup": f.fileGroup})
 	case r.URL.Path == "/api/v3/episode":
 		_ = enc.Encode([]any{map[string]any{"id": 10, "hasFile": f.fileID != 0, "episodeFileId": f.fileID}})
 	case r.URL.Path == "/api/v3/queue/details":
@@ -1414,7 +1431,7 @@ func TestDoNotUpgradeRepacks(t *testing.T) {
 			h.sonarr.propers = arr.PropersDoNotUpgrade
 			c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER")
 			if mode == "push" {
-				if c.Status != store.StatusRejected || !strings.HasPrefix(c.Reason, "repacks not preferred; ") {
+				if c.Status != store.StatusRejected || c.Reason != "repacks not preferred; proper/repack downloading is disabled" {
 					t.Fatalf("push mode should leave the repack alone, got %s (%s)", c.Status, c.Reason)
 				}
 				return
@@ -1438,5 +1455,26 @@ func TestAlreadyInClient(t *testing.T) {
 	if got.Status != store.StatusRejected || got.DownloadFailed || got.DownloadID != "" ||
 		!strings.Contains(got.Reason, `category "sonarr" (probably sonarr's own download)`) {
 		t.Fatalf("expected a rejection, got %s failed=%v id=%q (%s)", got.Status, got.DownloadFailed, got.DownloadID, got.Reason)
+	}
+}
+
+// A REPACK is only an upgrade over a file from the same release group.
+func TestRepackReleaseGroup(t *testing.T) {
+	for _, mode := range []string{"push", "import"} {
+		t.Run(mode, func(t *testing.T) {
+			h := setup(t, mode, config.Rules{}, nil)
+			h.sonarr.profile.UpgradeAllowed = true
+			h.sonarr.fileGroup = "FLUX"
+			if c := h.submit(t, "Show.S01E02.720p.WEB-DL.REPACK-NTb"); c.Status != store.StatusRejected ||
+				c.Reason != "repack from a different release group (NTb; existing file is FLUX)" {
+				t.Fatalf("expected a different-group rejection, got %s (%s)", c.Status, c.Reason)
+			}
+			if c := h.submit(t, "Show.S01E02.720p.WEB-DL.REPACK-FLUX"); c.Status != store.StatusHeld {
+				t.Fatalf("a repack from the file's group should be held, got %s (%s)", c.Status, c.Reason)
+			}
+			if c := h.submit(t, "Show.S01E02.720p.WEB-DL.PROPER-NTb"); c.Status != store.StatusHeld {
+				t.Fatalf("a proper needs no group match, got %s (%s)", c.Status, c.Reason)
+			}
+		})
 	}
 }

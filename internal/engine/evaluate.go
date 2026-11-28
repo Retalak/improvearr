@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/Retalak/improvearr/internal/arr"
 )
@@ -18,23 +19,26 @@ type EvalOptions struct {
 	// *arr does when it won't take them: only the custom format score can make a
 	// newer revision an upgrade. See ignoreRevisions.
 	IgnoreRevisions bool
+	// RefuseRepacks rejects a newer revision of an existing file's exact quality
+	// outright, as the *arr refuses to grab one. See revisionRules.
+	RefuseRepacks bool
 }
 
-// ignoreRevisions reports whether the *arr's "Propers and Repacks" setting
-// (arr.Propers*) means a newer revision is no upgrade for improvearr.
+// revisionRules turns the *arr's "Propers and Repacks" setting (arr.Propers*)
+// into EvalOptions.IgnoreRevisions and EvalOptions.RefuseRepacks.
 //
 // "Do not prefer" makes the *arr ignore revisions everywhere. "Do not upgrade
-// automatically" only stops the *arr grabbing propers/repacks unasked, which
-// includes /release/push, but its import still takes them. So in import mode,
-// where improvearr downloads and only asks the *arr to import, it still counts.
-func ignoreRevisions(setting string, importMode bool) bool {
+// automatically" makes it refuse to grab a proper/repack of a file's quality,
+// /release/push included, but its import still takes them. So in import mode,
+// where improvearr downloads and only asks the *arr to import, they still count.
+func revisionRules(setting string, importMode bool) (ignore, refuse bool) {
 	switch setting {
 	case arr.PropersDoNotPrefer:
-		return true
+		return true, false
 	case arr.PropersDoNotUpgrade:
-		return !importMode
+		return !importMode, !importMode
 	}
-	return false
+	return false, false
 }
 
 // compareRevision orders revisions like the *arrs: by Real, then Version.
@@ -76,9 +80,25 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 	no := func(f string, a ...any) Verdict { return Verdict{Reason: fmt.Sprintf(f, a...)} }
 
 	revCmp := compareRevision(rel.Quality.Revision, current.Quality.Revision)
+	exactNewer := revCmp > 0 && rel.Quality.Quality.ID == current.Quality.Quality.ID
+	if exactNewer && opts.RefuseRepacks && !current.Queued {
+		return Verdict{RepackNotPreferred: true, Reason: "proper/repack downloading is disabled"}
+	}
 	// A newer revision of the exact same quality: the *arrs take it even when
 	// upgrades are off or the cutoff is met (unless they ignore revisions).
-	repack := !opts.IgnoreRevisions && revCmp > 0 && rel.Quality.Quality.ID == current.Quality.Quality.ID
+	repack := !opts.IgnoreRevisions && exactNewer
+	if repack && rel.Quality.Revision.IsRepack && !current.Queued {
+		// A REPACK fixes its own group's release: the *arrs only take one from
+		// the existing file's group. (A PROPER is by another group by definition.)
+		switch {
+		case current.ReleaseGroup == "":
+			return no("repack, but the release group of the existing file is unknown")
+		case rel.ReleaseGroup == "":
+			return no("repack, but the release group of this release is unknown")
+		case !strings.EqualFold(rel.ReleaseGroup, current.ReleaseGroup):
+			return no("repack from a different release group (%s; existing file is %s)", rel.ReleaseGroup, current.ReleaseGroup)
+		}
+	}
 
 	if !p.UpgradeAllowed && !opts.IgnoreUpgradeAllowed && !repack {
 		return no("profile %q does not allow upgrades", p.Name)

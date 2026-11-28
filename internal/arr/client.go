@@ -212,6 +212,11 @@ type MediaFile struct {
 	CustomFormatScore int            `json:"customFormatScore"`
 	Size              int64          `json:"size"`
 	RelativePath      string         `json:"relativePath"`
+	ReleaseGroup      string         `json:"releaseGroup"`
+	// Queued marks a download in the *arr's queue judged as if it were a file.
+	// Its release group is unknown, and the *arrs' proper/repack rules only
+	// look at real files.
+	Queued bool `json:"-"`
 }
 
 // ParsedRelease is the *arr's interpretation of a release title.
@@ -346,7 +351,7 @@ type QueuedRelease struct {
 
 // File returns the queued release as a stand-in for the file it will become.
 func (q QueuedRelease) File() *MediaFile {
-	return &MediaFile{Quality: q.Quality, CustomFormatScore: q.CustomFormatScore}
+	return &MediaFile{Quality: q.Quality, CustomFormatScore: q.CustomFormatScore, Queued: true}
 }
 
 // Queued returns the *arr's queued downloads for the given items. Downloads
