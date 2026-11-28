@@ -1,0 +1,16 @@
+# Keeps Go modules (including the govulncheck tool pinned in go.mod), the UI's
+# npm packages and the SHA-pinned GitHub Actions up to date.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
