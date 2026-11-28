@@ -114,6 +114,8 @@ Pick one of two options:
   ```
   Use `"instance":"<name>"` instead of `"type"` to target a single instance.
 
+Releases sent to improvearr (both autobrr options and `POST /api/v1/releases`) can be up to 64 KiB of JSON. A real release, even one with a long magnet link, is a few KiB. A larger request is refused with `413 Request Entity Too Large`.
+
 ### Tracearr
 
 Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/public/streams` with `Authorization: Bearer trr_pub_…`. It matches streams by TVDB/TMDB/IMDB ID, falls back to the normalised title, and for TV also checks season/episode.

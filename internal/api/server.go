@@ -557,6 +557,30 @@ func (s *Server) submitTo(ctx context.Context, instance, kind string, rel engine
 	return out, errors.Join(errs...)
 }
 
+// maxReleaseBody caps a release submitted by a source (the generic API,
+// autobrr's webhook and the Sonarr/Radarr push compat endpoint). A release
+// is a few short fields; even a magnet link with a hundred trackers is about
+// 15 KiB, so this leaves room while stopping a client from making the
+// server buffer an endless body.
+const maxReleaseBody = 64 << 10
+
+// decodeRelease decodes a release request's JSON body into v. It writes the
+// error response and returns false if the body is too large (413) or not
+// valid JSON (400).
+func decodeRelease(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReleaseBody)).Decode(v)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &tooLarge):
+		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("request body is larger than %d KiB", maxReleaseBody>>10))
+	default:
+		writeErr(w, http.StatusBadRequest, err)
+	}
+	return false
+}
+
 type releaseRequest struct {
 	engine.Release
 	Instance string `json:"instance"`
@@ -565,8 +589,7 @@ type releaseRequest struct {
 
 func (s *Server) submitRelease(w http.ResponseWriter, r *http.Request) {
 	var req releaseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &req) {
 		return
 	}
 	if req.Source == "" {
@@ -595,8 +618,7 @@ func (s *Server) autobrrWebhook(w http.ResponseWriter, r *http.Request) {
 		Instance    string          `json:"instance"`
 		Type        string          `json:"type"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &p) {
 		return
 	}
 	size, _ := strconv.ParseInt(strings.Trim(string(p.Size), `"`), 10, 64)
@@ -618,8 +640,7 @@ func (s *Server) autobrrWebhook(w http.ResponseWriter, r *http.Request) {
 // improvearr's key.
 func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 	var p arr.PushRelease
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &p) {
 		return
 	}
 	inst := r.PathValue("instance")

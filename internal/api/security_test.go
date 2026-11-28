@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -181,6 +182,37 @@ func TestSaveAllowedHostsKeepsThisPage(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != want {
 			t.Errorf("allowed_hosts %s = %d %s, want %d", hosts, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+// Release submissions are capped at maxReleaseBody: a real one, with a long
+// magnet link, fits; anything over is refused with 413.
+func TestReleaseBodyLimit(t *testing.T) {
+	h := newTestServer(t)
+	magnet := "magnet:?xt=urn:btih:" + strings.Repeat("a", 40) + strings.Repeat("&tr=udp%3A%2F%2Ftracker.example.org%3A1337%2Fannounce", 150)
+	if len(magnet) < 7<<10 {
+		t.Fatalf("magnet is only %d bytes", len(magnet))
+	}
+	for path, body := range map[string]string{
+		"/api/v1/releases":                 `{"title":"x","magnetUrl":"%s","instance":"nope"}`,
+		"/api/v1/webhook/autobrr":          `{"release_name":"x","magnet":"%s","instance":"nope"}`,
+		"/compat/nope/api/v3/release/push": `{"title":"x","magnetUrl":"%s"}`,
+	} {
+		for _, c := range []struct {
+			value string
+			want  int
+		}{
+			{magnet, 400}, // fits; refused only for the unknown instance
+			{strings.Repeat("a", maxReleaseBody), http.StatusRequestEntityTooLarge},
+		} {
+			req := httptest.NewRequest("POST", path, strings.NewReader(fmt.Sprintf(body, c.value)))
+			req.Header.Set("X-Api-Key", "key")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Errorf("POST %s with %d bytes = %d %s, want %d", path, len(c.value), rec.Code, rec.Body.String(), c.want)
+			}
 		}
 	}
 }
