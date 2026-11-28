@@ -26,6 +26,8 @@ nav button { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 4px;
 nav button:hover { background: var(--border); }
 nav button.active { background: var(--accent); color: #fff; }
 .badge { background: rgba(255,255,255,.15); border-radius: 10px; padding: 0 7px; font-size: 12px; }
+/* Desktop: service status sits at the bottom of the sidebar, just above the footer. */
+.services { margin-top: auto; display: flex; flex-direction: column; gap: 16px; }
 .instances { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .instances small { color: var(--muted); }
 /* Each service is a button so its status tip opens on tap as well as hover. */
@@ -38,7 +40,7 @@ nav button.active { background: var(--accent); color: #fff; }
 .progress div { height: 100%; background: var(--accent); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
-footer { margin-top: auto; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+footer { margin-top: 8px; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 footer .signout { all: unset; cursor: pointer; color: var(--muted); }
 footer .signout:hover { color: var(--text); text-decoration: underline; }
 footer .signout:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -74,10 +76,11 @@ td.title { word-break: break-all; max-width: 420px; }
 @media (max-width: 700px) {
   .layout { flex-direction: column; }
   aside { width: auto; border-right: 0; border-bottom: 1px solid var(--border); gap: 12px; }
+  .services { margin-top: 0; gap: 12px; }
   .menu-toggle { display: block; }
   /* Collapsed: only the current page stays visible. */
   aside:not(.open) nav button:not(.active),
-  aside:not(.open) .instances,
+  aside:not(.open) .services,
   aside:not(.open) footer { display: none; }
 }
 .tag { white-space: nowrap; margin-left: 6px; font-size: 10px; text-transform: uppercase; background: var(--warn); color: #000; border-radius: 3px; padding: 0 5px; }
