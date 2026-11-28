@@ -59,6 +59,9 @@ function Current({ user, pass, setUser, setPass }: { user: string; pass: string;
   )
 }
 
+// MIN_PASSWORD_LENGTH matches auth.MinPasswordLength on the server.
+const MIN_PASSWORD_LENGTH = 8
+
 function LoginForm({ needCurrent, onCancel }: { needCurrent: boolean; onCancel?: () => void }) {
   const [curUser, setCurUser] = useState('')
   const [curPass, setCurPass] = useState('')
@@ -68,7 +71,8 @@ function LoginForm({ needCurrent, onCancel }: { needCurrent: boolean; onCancel?:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const mismatch = confirm !== '' && pass !== confirm
-  const ready = user.trim() !== '' && pass !== '' && pass === confirm && (!needCurrent || (curUser !== '' && curPass !== ''))
+  const tooShort = pass !== '' && [...pass].length < MIN_PASSWORD_LENGTH
+  const ready = user.trim() !== '' && pass !== '' && !tooShort && pass === confirm && (!needCurrent || (curUser !== '' && curPass !== ''))
 
   const submit = async () => {
     setBusy(true)
@@ -88,8 +92,11 @@ function LoginForm({ needCurrent, onCancel }: { needCurrent: boolean; onCancel?:
       <Field label={needCurrent ? 'New username' : 'Username'}>
         <TextInput value={user} autoComplete="off" onChange={setUser} />
       </Field>
-      <Field label={needCurrent ? 'New password' : 'Password'}>
-        <TextInput type="password" value={pass} autoComplete="new-password" onChange={setPass} />
+      <Field
+        label={needCurrent ? 'New password' : 'Password'}
+        error={tooShort ? `At least ${MIN_PASSWORD_LENGTH} characters` : undefined}
+      >
+        <TextInput type="password" value={pass} invalid={tooShort} autoComplete="new-password" onChange={setPass} />
       </Field>
       <Field label="Repeat password" error={mismatch ? 'The passwords don’t match' : undefined}>
         <TextInput type="password" value={confirm} invalid={mismatch} autoComplete="new-password" onChange={setConfirm} />
