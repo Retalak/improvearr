@@ -15,8 +15,14 @@ import (
 
 // fetchTorrent downloads a .torrent file. Indexers (and Prowlarr) sometimes
 // answer with a redirect to a magnet link instead, which is returned as magnet.
+//
+// hc's cookie jar is not used: the URL comes from an indexer or a release
+// source, and must not be able to make an authenticated request to the
+// download client (directly or by redirecting there) with the client's
+// session cookie.
 func fetchTorrent(ctx context.Context, hc *http.Client, u string) (data []byte, magnet string, err error) {
 	c := *hc
+	c.Jar = nil
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme == "magnet" {
 			return http.ErrUseLastResponse

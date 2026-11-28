@@ -53,6 +53,12 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The config holds the services' API keys and passwords.
+	if fi, err := os.Stat(cfgPath); err == nil && fi.Mode().Perm() != reload.ConfigFileMode {
+		if err := os.Chmod(cfgPath, reload.ConfigFileMode); err != nil {
+			log.Warn("couldn't make the config file readable only by improvearr's user", "path", cfgPath, "err", err)
+		}
+	}
 	st, err := store.Open(cfg.Database)
 	if err != nil {
 		return err

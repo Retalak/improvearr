@@ -88,10 +88,37 @@ export type Errors = Record<string, string>
 
 const kinds = ['sonarr', 'radarr'] as const
 
+const normURL = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\/+$/, '').toLowerCase() : '')
+
+// secretMoved reports whether the saved secret a placeholder stands for came
+// from an entry with a different URL than the one it is in now (path). The
+// server never sends a saved secret to another URL, so it must be typed again.
+function secretMoved(doc: Obj, saved: Obj, path: Path, v: unknown): boolean {
+  if (!isSecretPlaceholder(v)) return false
+  const ref = String(v).slice('<secret:'.length, -1).split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p))
+  const urlOf = (o: Obj, p: Path) => normURL(getIn(o, [...p.slice(0, -1), 'url']))
+  return urlOf(doc, path) !== urlOf(saved, ref)
+}
+
 // validate catches the mistakes the server would reject, so they can be
-// shown next to the field. The server validates everything again.
-export function validate(doc: Obj): Errors {
+// shown next to the field. The server validates everything again. saved is
+// the document as loaded, for saved secrets whose entry's URL has changed.
+export function validate(doc: Obj, saved?: Obj): Errors {
   const errs: Errors = {}
+  const secretPaths: Path[] = [
+    ...kinds.flatMap((k) => ((doc[k] as Obj[] | undefined) ?? []).map((_, i): Path => [k, i, 'api_key'])),
+    ...((doc.download_clients as Obj[] | undefined) ?? []).flatMap((_, i): Path[] => [
+      ['download_clients', i, 'password'],
+      ['download_clients', i, 'api_key'],
+    ]),
+    ['prowlarr', 'api_key'],
+    ['tracearr', 'api_key'],
+  ]
+  if (saved)
+    for (const p of secretPaths)
+      if (secretMoved(doc, saved, p, getIn(doc, p)))
+        errs[pathKey(p)] = 'The URL changed: enter this again (a saved secret is only sent to the URL it was saved with)'
+
   const req = (path: Path, what: string) => {
     const v = getIn(doc, path)
     if (v == null || String(v).trim() === '') errs[pathKey(path)] = `${what} is required`
