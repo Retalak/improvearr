@@ -222,6 +222,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	// The queue's size as the queue shows it: each group of held releases once.
+	queued, err := s.store.CountEntries(r.Context(), store.StatusHeld)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
 	type instStatus struct {
 		Name   string `json:"name"`
 		Kind   string `json:"kind"`
@@ -273,19 +279,27 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 		monitoring = append(monitoring, st)
 	}
-	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "instances": insts,
+	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "queued": queued, "instances": insts,
 		"downloadClients": clients, "monitoring": monitoring})
 }
 
+// listCandidates returns candidates, newest first. Query parameters: status
+// (comma-separated), limit (default 200, at most 1000), offset, and group=1 to
+// page by entry, where releases sharing a group key count as one and are never
+// split across pages. The X-Total-Count header holds the number of matching
+// entries.
 func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	var statuses []store.Status
-	for _, st := range strings.Split(r.URL.Query().Get("status"), ",") {
+	q := r.URL.Query()
+	opts := store.PageOpts{}
+	opts.Limit, _ = strconv.Atoi(q.Get("limit"))
+	opts.Offset, _ = strconv.Atoi(q.Get("offset"))
+	opts.Grouped, _ = strconv.ParseBool(q.Get("group"))
+	for _, st := range strings.Split(q.Get("status"), ",") {
 		if st != "" {
-			statuses = append(statuses, store.Status(st))
+			opts.Statuses = append(opts.Statuses, store.Status(st))
 		}
 	}
-	cs, err := s.store.List(r.Context(), statuses, limit)
+	cs, total, err := s.store.Page(r.Context(), opts)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
@@ -293,6 +307,7 @@ func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	if cs == nil {
 		cs = []store.Candidate{}
 	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	writeJSON(w, 200, cs)
 }
 
