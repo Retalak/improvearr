@@ -103,6 +103,10 @@ type Candidate struct {
 	// Unmatched marks a release the *arr could not match to anything in its
 	// library. It is purged sooner than other decided releases.
 	Unmatched bool `json:"unmatched,omitempty"`
+
+	// FilteredOut marks a release that doesn't match a page's Filter but is
+	// returned with its group (see PageOpts.Grouped). Not stored.
+	FilteredOut bool `json:"filteredOut,omitempty"`
 }
 
 // Owned returns the items a release is to import: OwnedIDs, or all its items
@@ -395,6 +399,10 @@ type PageOpts struct {
 	Offset   int      // entries to skip
 	// Grouped counts and pages by entry rather than by release: the releases
 	// sharing a group key are one entry, and a page never splits a group.
+	// With a Filter, an entry is on the page when any of its releases match,
+	// and all of its releases with one of Statuses are returned, those that
+	// don't match marked FilteredOut, so the UI can tell which of them the
+	// engine would pick.
 	Grouped bool
 	Filter
 }
@@ -419,6 +427,28 @@ const (
 	UnmatchedExclude UnmatchedFilter = "exclude" // only releases that matched something
 	UnmatchedOnly    UnmatchedFilter = "only"    // only releases that matched nothing
 )
+
+func (f Filter) isZero() bool {
+	return f.Search == "" && len(f.Instances) == 0 && len(f.Protocols) == 0 && f.Unmatched == UnmatchedAny
+}
+
+// ids runs a query selecting candidate ids and returns them as a set.
+func (s *Store) ids(ctx context.Context, q string, args ...any) (map[int64]bool, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
 
 // searchCols are the columns Filter.Search looks in.
 var searchCols = []string{"title", "media_title", "item_label", "indexer", "source", "reason"}
@@ -490,18 +520,30 @@ func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, erro
 	}
 	var cs []Candidate
 	if opts.Grouped {
-		q := `WITH page AS (SELECT ` + entryKey + ` AS k, MAX(id) AS newest FROM candidates ` + where +
-			` GROUP BY k ORDER BY newest DESC LIMIT ? OFFSET ?)
-			SELECT ` + cols + ` FROM candidates JOIN page ON ` + entryKey + `=page.k ` + where +
+		// Entries are picked by the filter; their releases only by status.
+		swhere, sargs := pageWhere(opts.Statuses, Filter{})
+		page := `WITH page AS (SELECT ` + entryKey + ` AS k, MAX(id) AS newest FROM candidates ` + where +
+			` GROUP BY k ORDER BY newest DESC LIMIT ? OFFSET ?) `
+		pargs := append(append([]any{}, args...), limit, offset)
+		q := page + `SELECT ` + cols + ` FROM candidates JOIN page ON ` + entryKey + `=page.k ` + swhere +
 			` ORDER BY page.newest DESC, id DESC`
-		qa := append(append(append([]any{}, args...), limit, offset), args...)
-		rows, err := s.db.QueryContext(ctx, q, qa...)
+		rows, err := s.db.QueryContext(ctx, q, append(append([]any{}, pargs...), sargs...)...)
 		if err != nil {
 			return nil, 0, err
 		}
 		cs, err = scan(rows)
 		if err != nil {
 			return nil, 0, err
+		}
+		if !opts.Filter.isZero() {
+			match, err := s.ids(ctx, page+`SELECT id FROM candidates JOIN page ON `+entryKey+`=page.k `+where,
+				append(append([]any{}, pargs...), args...)...)
+			if err != nil {
+				return nil, 0, err
+			}
+			for i := range cs {
+				cs[i].FilteredOut = !match[cs[i].ID]
+			}
 		}
 	} else {
 		cs, err = s.query(ctx, where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)

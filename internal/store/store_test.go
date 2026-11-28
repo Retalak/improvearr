@@ -405,3 +405,57 @@ func TestPageFilter(t *testing.T) {
 	check("combined", PageOpts{Statuses: []Status{StatusRejected}, Filter: Filter{Instances: []string{"sonarr"}, Unmatched: UnmatchedExclude}},
 		"Show.S01E01.1080p")
 }
+
+func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "grouped.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	add := func(title, group, protocol string, st Status) {
+		t.Helper()
+		c := &Candidate{Instance: "s", GroupKey: group, Source: "t", Title: title, Protocol: protocol,
+			Status: st, FirstSeen: now, HoldUntil: now}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a.torrent", "a", "torrent", StatusHeld)
+	add("a.usenet", "a", "usenet", StatusHeld)
+	add("a.rejected", "a", "usenet", StatusRejected)
+	add("b.torrent", "b", "torrent", StatusHeld)
+	add("lone.usenet", "", "usenet", StatusHeld)
+
+	cs, total, err := s.Page(ctx, PageOpts{Statuses: []Status{StatusHeld}, Grouped: true,
+		Filter: Filter{Protocols: []string{"usenet"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range cs {
+		mark := ""
+		if c.FilteredOut {
+			mark = "-"
+		}
+		got = append(got, mark+c.Title)
+	}
+	// Group a matches through a.usenet and comes back whole (held releases only), b not at all.
+	want := "lone.usenet,a.usenet,-a.torrent"
+	if total != 2 || strings.Join(got, ",") != want {
+		t.Errorf("got %v (total %d), want %s (total 2)", got, total, want)
+	}
+
+	// Without a filter nothing is marked.
+	cs, _, err = s.Page(ctx, PageOpts{Statuses: []Status{StatusHeld}, Grouped: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.FilteredOut {
+			t.Errorf("%s marked filtered out without a filter", c.Title)
+		}
+	}
+}
