@@ -85,6 +85,18 @@ type Candidate struct {
 	// DelayFactor is the delay_factor that scaled this release's hold, shared
 	// by its group. 0 = the delay was not scaled.
 	DelayFactor float64 `json:"delayFactor,omitempty"`
+	// OwnedIDs are the items a grabbed release won among the releases of its
+	// group (see Owned); its import leaves the files of other items alone.
+	OwnedIDs []int `json:"ownedIds,omitempty"`
+}
+
+// Owned returns the items a release is to import: OwnedIDs, or all its items
+// when none were set (a forced, pushed or older release).
+func (c *Candidate) Owned() []int {
+	if c.OwnedIDs != nil {
+		return c.OwnedIDs
+	}
+	return c.ItemIDs
 }
 
 type Store struct{ db *sql.DB }
@@ -126,6 +138,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	skip_delay INTEGER NOT NULL DEFAULT 0,
 	queue_wait INTEGER NOT NULL DEFAULT 0,
 	delay_factor REAL NOT NULL DEFAULT 0,
+	owned_ids TEXT NOT NULL DEFAULT '',
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -182,6 +195,7 @@ func migrate(db *sql.DB) error {
 		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0"},
 		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0"},
 		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0"},
+		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, col := range added {
 		var n int
@@ -281,24 +295,30 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 		now := time.Now()
 		c.DecidedAt = &now
 	}
+	owned := ""
+	if c.OwnedIDs != nil {
+		b, _ := json.Marshal(c.OwnedIDs)
+		owned = string(b)
+	}
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?, download_client=?,
-		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=?, manual=? WHERE id=?`,
+		download_id=?, download_path=?, progress=?, command_id=?, import_plan=?, stage_at=?, manual=?, owned_ids=?
+		WHERE id=?`,
 		c.Status, c.Reason, unixPtr(c.DecidedAt), c.DownloadClient, c.DownloadID, c.DownloadPath, c.Progress,
-		c.CommandID, c.ImportPlan, unix(c.StageAt), c.Manual, c.ID)
+		c.CommandID, c.ImportPlan, unix(c.StageAt), c.Manual, owned, c.ID)
 	return err
 }
 
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		var ids string
+		var ids, owned string
 		var pub sql.NullInt64
 		var first, hold, stage int64
 		var decided sql.NullInt64
@@ -306,10 +326,13 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
+		if owned != "" {
+			_ = json.Unmarshal([]byte(owned), &c.OwnedIDs)
+		}
 		c.PublishDate, c.FirstSeen, c.HoldUntil, c.StageAt = fromUnix(pub.Int64), fromUnix(first), fromUnix(hold), fromUnix(stage)
 		if decided.Valid {
 			t := fromUnix(decided.Int64)

@@ -47,9 +47,9 @@ func TestClusterPackJoinsEpisodeHold(t *testing.T) {
 	}
 }
 
-// A better single episode is grabbed first; the pack waits for it, then is
-// re-checked and imports the episodes it still upgrades.
-func TestClusterBetterEpisodeFirstThenPack(t *testing.T) {
+// A better single episode wins its episode; the pack downloads alongside it
+// and imports only the episodes it won.
+func TestClusterBetterEpisodeAndPackSplitEpisodes(t *testing.T) {
 	ctx := context.Background()
 	h := setupPack(t, "import", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
 	pack := h.submit(t, pack1080)
@@ -60,38 +60,37 @@ func TestClusterBetterEpisodeFirstThenPack(t *testing.T) {
 
 	*h.now = h.now.Add(time.Hour)
 	h.e.Tick(ctx)
-	if got := h.downloads(); !slices.Equal(got, []string{ep.Title}) {
-		t.Fatalf("the better episode should download first, got %v", got)
+	if got := h.downloads(); !slices.Equal(got, []string{pack1080, ep.Title}) {
+		t.Fatalf("both should download, got %v", got)
 	}
-	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || got.Reason != waitingInFlight {
-		t.Fatalf("pack should wait for the episode: %s (%s)", got.Status, got.Reason)
+	if got := h.get(t, pack.ID); !slices.Equal(got.OwnedIDs, []int{21, 22, 24}) {
+		t.Fatalf("pack should own every episode but E03, got %v", got.OwnedIDs)
+	}
+	if got := h.get(t, ep.ID); !slices.Equal(got.OwnedIDs, []int{23}) {
+		t.Fatalf("episode should own E03, got %v", got.OwnedIDs)
 	}
 
 	h.client.finishAll()
-	h.e.Tick(ctx) // the episode is imported
-	if got := h.get(t, ep.ID); got.Status != store.StatusImported {
-		t.Fatalf("episode: %s (%s)", got.Status, got.Reason)
-	}
-	h.e.Tick(ctx) // the pack is re-checked: no longer an upgrade for E03, still for the rest
-	if got := h.get(t, pack.ID); got.Status != store.StatusDownloading {
-		t.Fatalf("pack should download now: %s (%s)", got.Status, got.Reason)
-	}
-	h.client.finishAll()
 	h.e.Tick(ctx)
-	if got := h.get(t, pack.ID); got.Status != store.StatusImported {
-		t.Fatalf("pack: %s (%s)", got.Status, got.Reason)
+	for _, c := range []*store.Candidate{pack, ep} {
+		if got := h.get(t, c.ID); got.Status != store.StatusImported {
+			t.Fatalf("%s: %s (%s)", c.Title, got.Status, got.Reason)
+		}
 	}
-	var eps []int
-	for _, f := range h.sonarr.imports[1] {
-		eps = append(eps, f.EpisodeIDs...)
+	imported := map[int]int{}
+	for _, files := range h.sonarr.imports {
+		for _, f := range files {
+			for _, id := range f.EpisodeIDs {
+				imported[id]++
+			}
+		}
 	}
-	slices.Sort(eps)
-	if !slices.Equal(eps, []int{21, 22, 24}) {
-		t.Fatalf("pack should import every episode but E03, got %v", eps)
+	if len(imported) != 4 || imported[21] != 1 || imported[22] != 1 || imported[23] != 1 || imported[24] != 1 {
+		t.Fatalf("every episode should be imported exactly once, got %v", imported)
 	}
 }
 
-// Releases in one cluster that share no item are grabbed together.
+// Releases in one cluster that own different episodes are grabbed together.
 func TestClusterDisjointReleasesGrabbedTogether(t *testing.T) {
 	ctx := context.Background()
 	h := setupPack(t, "import", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
@@ -107,11 +106,11 @@ func TestClusterDisjointReleasesGrabbedTogether(t *testing.T) {
 
 	*h.now = h.now.Add(time.Hour)
 	h.e.Tick(ctx)
-	if got := h.downloads(); !slices.Equal(got, []string{e1.Title, e4.Title}) {
-		t.Fatalf("both episodes should download, got %v", got)
+	if got := h.downloads(); !slices.Equal(got, []string{pack1080, e1.Title, e4.Title}) {
+		t.Fatalf("all three should download, got %v", got)
 	}
-	if got := h.get(t, pack.ID); got.Status != store.StatusHeld {
-		t.Fatalf("pack should wait: %s (%s)", got.Status, got.Reason)
+	if got := h.get(t, pack.ID); !slices.Equal(got.OwnedIDs, []int{22, 23}) {
+		t.Fatalf("pack should own E02 and E03 (2 of 4 is 50%%), got %v", got.OwnedIDs)
 	}
 }
 
@@ -191,8 +190,8 @@ func TestClusterDryRun(t *testing.T) {
 	want := map[int64]string{
 		e1.ID:      "dry run: would download via qbit",
 		e4.ID:      "dry run: would download via qbit",
-		pack.ID:    "dry run: would wait for another release for this item",
-		e1worse.ID: "dry run: a better release would be chosen",
+		pack.ID:    "dry run: would download via qbit for 2 of its 4 episodes",
+		e1worse.ID: "dry run: a better release was chosen: " + e1.Title,
 	}
 	for id, w := range want {
 		if got := h.get(t, id); got.Reason != w {
@@ -201,5 +200,101 @@ func TestClusterDryRun(t *testing.T) {
 	}
 	if len(h.downloads()) != 0 {
 		t.Fatal("dry run downloaded")
+	}
+}
+
+// A pack that keeps too few episodes after better releases took theirs is
+// beaten, and the episodes it would have imported go to the next best.
+func TestClusterPackBelowThresholdAfterSplit(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", config.Rules{Delay: config.Duration(time.Hour), PackMinUpgradePercent: 75},
+		"WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	pack := h.submit(t, pack1080)
+	e1 := h.submit(t, "Show.S02E01.1080p.WEB-DL.GOOD")
+	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL.GOOD")
+	e3 := h.submit(t, "Show.S02E03.1080p.WEB-DL") // worse than the pack: same quality, pack wins the tie
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusSuperseded || !strings.Contains(got.Reason, e1.Title) {
+		t.Fatalf("pack keeps 2 of 4 < 75%%: %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.downloads(); !slices.Equal(got, []string{e1.Title, e2.Title, e3.Title}) {
+		t.Fatalf("the three episodes should download, got %v", got)
+	}
+}
+
+// A file for several episodes is imported whole, so it can't lose one of them.
+func TestClusterMultiEpisodeFileIsWhole(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	double := h.submit(t, "Show.S02E01E02.1080p.WEB-DL")
+	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL.GOOD")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if got := h.get(t, double.ID); got.Status != store.StatusSuperseded {
+		t.Fatalf("double episode lost E02: %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.downloads(); !slices.Equal(got, []string{e2.Title}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// Episodes in flight belong to the release importing them. A pack still
+// keeping enough episodes is grabbed without them; one that doesn't waits,
+// since it may be the best for them once they land.
+func TestClusterInFlightEpisodes(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", config.Rules{}, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	e1 := h.submit(t, "Show.S02E01.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	if got := h.get(t, e1.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("E01: %s (%s)", got.Status, got.Reason)
+	}
+	pack := h.submit(t, pack1080)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusDownloading || !slices.Equal(got.OwnedIDs, []int{22, 23, 24}) {
+		t.Fatalf("pack should download without E01: %s %v (%s)", got.Status, got.OwnedIDs, got.Reason)
+	}
+
+	h = setupPack(t, "import", config.Rules{PackMinUpgradePercent: 100}, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	e1 = h.submit(t, "Show.S02E01.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	pack = h.submit(t, pack1080)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || got.Reason != waitingInFlight {
+		t.Fatalf("pack needs every episode and should wait: %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// choose on its own: ties, owned lists and files filling gaps.
+func TestChoose(t *testing.T) {
+	cand := func(id int64, items ...int) store.Candidate { return store.Candidate{ID: id, ItemIDs: items} }
+	held := []store.Candidate{cand(1, 21), cand(2, 21, 22, 23, 24), cand(3, 24)}
+	evs := map[int64]*evaluation{
+		1: {upgrades: []int{21}, need: 1},
+		2: {upgrades: []int{21, 22, 23}, noFile: []int{24}, pack: true, need: 2},
+		3: {noFile: []int{24}, need: 0}, // not really possible (no file = not an upgrade), but must not own anything
+	}
+	got := choose(held, evs, map[int]bool{})
+	if got[1].outcome != picked || !slices.Equal(got[1].owned, []int{21}) {
+		t.Errorf("1: %+v", got[1])
+	}
+	if got[2].outcome != picked || !slices.Equal(got[2].owned, []int{22, 23, 24}) {
+		t.Errorf("2: %+v (should fill E04, which has no file)", got[2])
+	}
+	if got[3].outcome != beaten {
+		t.Errorf("3: %+v", got[3])
+	}
+}
+
+// Releases saved before owned episodes existed import every episode, as before.
+func TestOwnedDefaultsToAllItems(t *testing.T) {
+	c := store.Candidate{ItemIDs: []int{1, 2}}
+	if !slices.Equal(c.Owned(), []int{1, 2}) {
+		t.Fatal(c.Owned())
+	}
+	c.OwnedIDs = []int{2}
+	if !slices.Equal(c.Owned(), []int{2}) {
+		t.Fatal(c.Owned())
 	}
 }
