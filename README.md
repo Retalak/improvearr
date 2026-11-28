@@ -184,6 +184,21 @@ docker exec improvearr improvearr reset-login   # in Docker
 
 Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends the session on the server too, so a copy of the cookie stops working. Changing the username, password or API key signs every browser out. After 10 failed sign-ins within 15 minutes from one address, improvearr refuses sign-ins from that address until the oldest failure is 15 minutes old. Behind a reverse proxy every client has the proxy's address. Sending the same wrong credentials again doesn't count as another failure, so a proxy that forwards its own basic auth header doesn't trigger the limit. Forms and API calls that change something are refused when a browser sends them from another site. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
 
+### Allowed host names
+
+Set `server.allowed_hosts` (or *Settings → Security → Allowed host names*) to the names improvearr is reached by, and it refuses requests for any other name with `421 Misdirected Request`. This blocks DNS rebinding: a web page on another site that points its own name at improvearr's address, so your browser lets it read improvearr. That matters most with the login turned off, as the UI page carries the API key.
+
+```yaml
+server:
+  allowed_hosts: [improvearr.example.com, improvearr, "*.lan"]
+```
+
+- IP addresses and `localhost` always work, so you can't lock yourself out of `http://<ip>:7979`.
+- `*.example.com` allows every name below `example.com`.
+- List every name in use: the one in your browser, the one your reverse proxy sends (nginx sends the upstream name unless you set `proxy_set_header Host $host`), and the one autobrr and other apps use, often the container name. A refused name is logged once: `request refused: host name not in server.allowed_hosts`.
+- The Settings page won't save a list that leaves out the name it was opened by.
+- Empty (the default) allows any name. Changes apply without a restart.
+
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
 
 ### Keeping secrets out of the config file
@@ -322,6 +337,14 @@ If a Sonarr/Radarr instance, download client or Tracearr rejects improvearr's AP
 The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (default 14) of these are kept. The API serves it at `GET /api/v1/logs?lines=N` and as a server-sent event stream at `GET /api/v1/logs/stream`. If you run a reverse proxy, turn off response buffering for the stream; improvearr already sends `X-Accel-Buffering: no` for nginx.
 
 Docker: `docker compose -f docker-compose.example.yml up -d --build` (the config goes in `./config/config.yml`).
+
+The image runs as user and group `1000`, not root. The config folder must be writable by that user:
+
+```bash
+sudo chown -R 1000:1000 ./config
+```
+
+This includes upgrading from an image that ran as root, whose files belong to root. Until you change their owner, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
 
 ### Development
 

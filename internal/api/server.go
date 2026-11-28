@@ -10,9 +10,11 @@ import (
 	"html"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,6 +42,9 @@ type Server struct {
 	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
 	login    *auth.Manager            // set by SetLogin; nil = no login (the UI is open)
 	limiter  *auth.Limiter            // failed sign-ins per client
+
+	refusedHosts sync.Map     // host names refused by checkHost, for logging each once
+	refusedCount atomic.Int32 // entries in refusedHosts
 }
 
 // SetLogin sets the UI login. Without one the UI is open to anyone. Call it
@@ -116,7 +121,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /setup", s.setupForm)
 	mux.HandleFunc("GET /", s.serveUI)
-	return crossOriginProtection(withBase(s.cfg.Load().Server.URLBase, s.auth(mux)))
+	return s.checkHost(crossOriginProtection(withBase(s.cfg.Load().Server.URLBase, s.auth(mux))))
+}
+
+// checkHost refuses requests for a host name that isn't in
+// server.allowed_hosts (see config.HostAllowed), which is what a DNS
+// rebinding attack sends.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if config.HostAllowed(s.cfg.Load().Server.AllowedHosts, r.Host) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Each refused host is logged once (up to 100), so a misconfigured
+		// client doesn't flood the log.
+		if _, seen := s.refusedHosts.LoadOrStore(r.Host, true); !seen && s.refusedCount.Add(1) <= 100 {
+			s.log.Warn("request refused: host name not in server.allowed_hosts", "host", r.Host, "remote", r.RemoteAddr)
+		}
+		http.Error(w, fmt.Sprintf("improvearr isn't set up to be reached as %q: add it to server.allowed_hosts in config.yml", r.Host),
+			http.StatusMisdirectedRequest)
+	})
 }
 
 // crossOriginProtection refuses requests that change something (POST, PUT
@@ -441,12 +465,46 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errors.New(`"config" must be an object`))
 		return
 	}
+	if err := checkAllowedHosts(req.Config, r.Host); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
 	res, err := s.settings.SaveSettings(r.Context(), req.Config, req.Version)
 	if err != nil {
 		settingsErr(w, err)
 		return
 	}
 	writeJSON(w, 200, res)
+}
+
+// checkAllowedHosts refuses a settings document whose server.allowed_hosts
+// would refuse host, the name this request reached improvearr by: saving it
+// would lock the page that saves it out.
+func checkAllowedHosts(doc json.RawMessage, host string) error {
+	var d struct {
+		Server struct {
+			AllowedHosts []string `json:"allowed_hosts"`
+		} `json:"server"`
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		return nil // not this check's to report: saving rejects it
+	}
+	hosts, err := config.NormalizeAllowedHosts(d.Server.AllowedHosts)
+	if err != nil {
+		return nil // likewise
+	}
+	if !config.HostAllowed(hosts, host) {
+		return fmt.Errorf("server.allowed_hosts doesn't include %q, the name this page reached improvearr by: "+
+			"add it, or this page would be locked out", hostOnly(host))
+	}
+	return nil
+}
+
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }
 
 // getAPIKey returns the API key in use, for the Settings page's reveal button.

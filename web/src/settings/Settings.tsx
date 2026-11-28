@@ -382,6 +382,7 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
   const b = (p: Path) => bind(doc, update, errors, p)
   const listen = b(['server', 'listen'])
   const base = b(['server', 'url_base'])
+  const hosts = b(['server', 'allowed_hosts'])
   return (
     <>
       <Login />
@@ -401,6 +402,24 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
           }
         >
           <TextInput mono value={base.value as string} placeholder="/ (none)" onChange={(v) => base.set(v || undefined)} />
+        </Field>
+        <Field
+          label="Allowed host names"
+          error={hosts.error}
+          help={
+            <>
+              The names improvearr is reached by, such as improvearr.example.com, or *.example.com for every name below one. Requests
+              for any other name are refused, which stops a web page on another site from reading improvearr through DNS rebinding.
+              IP addresses and localhost always work. Include the names your reverse proxy and autobrr use (e.g. the container name
+              improvearr). Empty allows any name.
+            </>
+          }
+        >
+          <TagsInput
+            value={Array.isArray(hosts.value) ? (hosts.value as string[]) : []}
+            placeholder={`Any name (e.g. ${location.hostname || 'improvearr.example.com'})`}
+            onChange={(v) => hosts.set(v.length ? v.map(String) : undefined)}
+          />
         </Field>
       </Section>
     </>

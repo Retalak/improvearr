@@ -52,6 +52,9 @@ type Server struct {
 	// URLBase serves the UI and API under a sub path such as "/improvearr",
 	// for a reverse proxy that forwards that path unchanged. Empty serves at "/".
 	URLBase string `yaml:"url_base" json:"url_base,omitempty"`
+	// AllowedHosts are the host names improvearr may be reached by (see
+	// HostAllowed). Empty allows any.
+	AllowedHosts []string `yaml:"allowed_hosts" json:"allowed_hosts,omitempty"`
 	// APIKey authenticates webhooks and API calls (X-Api-Key header or ?apikey=).
 	APIKey     string `yaml:"api_key" json:"-"`
 	APIKeyFile string `yaml:"api_key_file" json:"-"`
@@ -336,6 +339,9 @@ func Parse(raw []byte, name string) (*Config, error) {
 		return nil, err
 	}
 	cfg.Server.URLBase = base
+	if cfg.Server.AllowedHosts, err = NormalizeAllowedHosts(cfg.Server.AllowedHosts); err != nil {
+		return nil, err
+	}
 	if cfg.Prowlarr != nil && cfg.Prowlarr.Interval == 0 {
 		cfg.Prowlarr.Interval = Duration(DefaultProwlarrInterval)
 	}
