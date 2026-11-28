@@ -51,6 +51,9 @@ th { color: var(--muted); font-weight: 500; }
 td.title { word-break: break-all; max-width: 420px; }
 .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .actions { white-space: nowrap; }
+/* Current/Previous: one line per distinct file, repeats collapsed to a count. */
+.cur { display: block; white-space: nowrap; }
+.cur-n { color: var(--muted); font-size: 12px; }
 .status { white-space: nowrap; }
 .actions button { white-space: nowrap; background: var(--accent); color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; margin-right: 4px; cursor: pointer; }
 .actions button.danger { background: var(--bad); }
@@ -177,6 +180,10 @@ tbody.group tr:not(.group-head) > td:first-child strong { font-weight: 500; }
   tr.cand > td.title { display: contents; word-break: normal; }
   tr.cand .rel { order: 3; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
   tr.cand > td.quality, tr.cand > td.current { order: 4; }
+  /* A pack's files flow inline and wrap instead of running off the card. */
+  tr.cand > td.current { white-space: normal; max-width: 100%; }
+  tr.cand .cur { display: inline-block; margin-right: .35em; }
+  tr.cand .cur:not(:last-child)::after { content: ','; }
   tr.cand > td.st { order: 4; flex: 1 1 100%; overflow: hidden; text-overflow: ellipsis; }
   tr.cand > td.st::before { display: none; }
   tr.cand > td.st .tag { margin-left: 4px; }
