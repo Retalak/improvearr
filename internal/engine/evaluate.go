@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/Retalak/improvearr/internal/arr"
@@ -13,10 +14,35 @@ type EvalOptions struct {
 	// IgnoreUpgradeAllowed evaluates the profile as if upgrades were allowed. Used in
 	// import mode, where "Upgrades Allowed" is turned off so the *arr never upgrades by itself.
 	IgnoreUpgradeAllowed bool
-	// PropersAndRepacks is the *arr's "Propers and Repacks" setting (arr.Propers*).
-	// Unless it is "prefer and upgrade" (or empty), revisions are ignored like the
-	// *arr ignores them, and only the custom format score can make a repack an upgrade.
-	PropersAndRepacks string
+	// IgnoreRevisions judges releases as if propers/repacks didn't exist, like the
+	// *arr does when it won't take them: only the custom format score can make a
+	// newer revision an upgrade. See ignoreRevisions.
+	IgnoreRevisions bool
+}
+
+// ignoreRevisions reports whether the *arr's "Propers and Repacks" setting
+// (arr.Propers*) means a newer revision is no upgrade for improvearr.
+//
+// "Do not prefer" makes the *arr ignore revisions everywhere. "Do not upgrade
+// automatically" only stops the *arr grabbing propers/repacks unasked, which
+// includes /release/push, but its import still takes them. So in import mode,
+// where improvearr downloads and only asks the *arr to import, it still counts.
+func ignoreRevisions(setting string, importMode bool) bool {
+	switch setting {
+	case arr.PropersDoNotPrefer:
+		return true
+	case arr.PropersDoNotUpgrade:
+		return !importMode
+	}
+	return false
+}
+
+// compareRevision orders revisions like the *arrs: by Real, then Version.
+func compareRevision(a, b arr.Revision) int {
+	if a.Real != b.Real {
+		return cmp.Compare(a.Real, b.Real)
+	}
+	return cmp.Compare(a.Version, b.Version)
 }
 
 // RepacksNotPreferred starts the status of a release that would have been a
@@ -35,7 +61,8 @@ func noteRepacks(notPreferred bool, reason string) string {
 type Verdict struct {
 	Upgrade bool
 	Reason  string
-	// Repack is true when the upgrade is a proper/repack of the existing file's quality.
+	// Repack is true when the upgrade is a proper/repack of the existing file's
+	// exact quality: the *arrs let those through the cutoff and "Upgrades Allowed".
 	Repack bool
 	// RepackNotPreferred is true when the release is a newer revision of the
 	// existing file's quality, but the *arr doesn't prefer propers/repacks.
@@ -48,7 +75,12 @@ type Verdict struct {
 func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.ParsedRelease, opts EvalOptions) Verdict {
 	no := func(f string, a ...any) Verdict { return Verdict{Reason: fmt.Sprintf(f, a...)} }
 
-	if !p.UpgradeAllowed && !opts.IgnoreUpgradeAllowed {
+	revCmp := compareRevision(rel.Quality.Revision, current.Quality.Revision)
+	// A newer revision of the exact same quality: the *arrs take it even when
+	// upgrades are off or the cutoff is met (unless they ignore revisions).
+	repack := !opts.IgnoreRevisions && revCmp > 0 && rel.Quality.Quality.ID == current.Quality.Quality.ID
+
+	if !p.UpgradeAllowed && !opts.IgnoreUpgradeAllowed && !repack {
 		return no("profile %q does not allow upgrades", p.Name)
 	}
 	newRank := p.RankOf(rel.Quality.Quality.ID)
@@ -63,7 +95,7 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 	curRank := p.RankOf(current.Quality.Quality.ID)
 	cutoff := p.CutoffIndex()
 	qualityCutoffMet := curRank.Known && curRank.Index >= cutoff
-	if qualityCutoffMet && current.CustomFormatScore >= p.CutoffFormatScore {
+	if qualityCutoffMet && current.CustomFormatScore >= p.CutoffFormatScore && !repack {
 		return no("existing file already meets the cutoff (%s, score %d)",
 			current.Quality.Quality.Name, current.CustomFormatScore)
 	}
@@ -87,17 +119,20 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 			rel.Quality.Quality.Name, current.Quality.Quality.Name)}
 
 	default: // same rank
-		newer := rel.Quality.Revision.Version > current.Quality.Revision.Version ||
-			rel.Quality.Revision.Real > current.Quality.Revision.Real
-		if opts.PropersAndRepacks != "" && opts.PropersAndRepacks != arr.PropersPreferAndUpgrade {
+		if opts.IgnoreRevisions {
 			// The *arr ignores revisions: fall through to the score check.
-			notPreferred = newer
+			notPreferred = revCmp > 0
 			break
 		}
-		if newer {
+		if repack {
 			return Verdict{Upgrade: true, Repack: true, Reason: "proper/repack of the same quality"}
 		}
-		if rel.Quality.Revision.Version < current.Quality.Revision.Version {
+		if revCmp > 0 {
+			// A newer revision of another quality in the same group: an ordinary upgrade.
+			return Verdict{Upgrade: true, Reason: fmt.Sprintf("newer revision of an equal quality (%s → %s)",
+				current.Quality.Quality.Name, rel.Quality.Quality.Name)}
+		}
+		if revCmp < 0 {
 			return no("older revision than the existing file")
 		}
 	}
