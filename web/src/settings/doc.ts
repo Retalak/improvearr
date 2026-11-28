@@ -134,6 +134,22 @@ export function validate(doc: Obj, saved?: Obj): Errors {
   }
 
   dur(['tick_interval'])
+  const hosts = getIn(doc, ['server', 'allowed_hosts'])
+  if (Array.isArray(hosts))
+    for (const h of hosts.map((v) => String(v).trim())) {
+      const name = h.replace(/^\*\./, '')
+      const msg = /:\/\/|[/?#@\s]/.test(h)
+        ? `${h}: give the host name only, such as improvearr.example.com`
+        : name.includes('*')
+          ? `${h}: a wildcard can only be a leading *., as in *.example.com`
+          : name.includes(':') && !h.includes('[')
+            ? `${h}: leave out the port`
+            : ''
+      if (msg) {
+        errs[pathKey(['server', 'allowed_hosts'])] = msg
+        break
+      }
+    }
   const names = new Map<string, number>()
   for (const kind of kinds) {
     const list = (doc[kind] as Obj[] | undefined) ?? []

@@ -11,6 +11,11 @@ server:
   # Any API key or password below can be read from a file instead, such as a Docker
   # secret: add _file to its name, e.g. api_key_file: /run/secrets/sonarr_api_key
   # url_base: /improvearr                       # serve under a sub path behind a reverse proxy (restart to change)
+  # Host names improvearr may be reached by; requests for any other name are
+  # refused, which blocks DNS rebinding attacks from web pages. IP addresses and
+  # localhost always work. List every name in use, including the one autobrr and
+  # your reverse proxy use (e.g. the container name). Empty = any name.
+  # allowed_hosts: [improvearr.example.com, improvearr]
 
 # Dry run: evaluate and hold releases as usual, but never download, push or
 # import anything. Held releases stay held while it is on, and the UI shows what

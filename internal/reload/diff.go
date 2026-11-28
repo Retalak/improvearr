@@ -125,6 +125,9 @@ func Changes(old, cfg *config.Config) []string {
 	if old.ActivityLog != cfg.ActivityLog {
 		add("activity_log")
 	}
+	if !slices.Equal(old.Server.AllowedHosts, cfg.Server.AllowedHosts) {
+		add("server.allowed_hosts")
+	}
 	return out
 }
 

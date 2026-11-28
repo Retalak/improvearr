@@ -2,13 +2,18 @@ package api
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/Retalak/improvearr/internal/auth"
+	"github.com/Retalak/improvearr/internal/config"
+	"github.com/Retalak/improvearr/internal/engine"
 )
 
 // Another site can't post the setup form to turn the login off (or set its
@@ -118,5 +123,64 @@ func TestRepeatedWrongBasicAuthIsOneFailure(t *testing.T) {
 	}
 	if rec := postLogin(h, "/login", "admin", "secret12", "/"); rec.Code != http.StatusSeeOther {
 		t.Errorf("login after repeated proxy credentials = %d, want 303", rec.Code)
+	}
+}
+
+// With server.allowed_hosts set, other host names (DNS rebinding) are
+// refused; IP addresses and localhost always work.
+func TestAllowedHosts(t *testing.T) {
+	s, _ := newLoginServer(t, "")
+	cfg := *s.cfg.Load()
+	cfg.Server.AllowedHosts = []string{"improvearr.example.com", "improvearr"}
+	s.SetConfig(&cfg)
+	h := s.Handler()
+	for host, want := range map[string]int{
+		"improvearr.example.com": 200,
+		"improvearr:7979":        200,
+		"192.168.1.5:7979":       200,
+		"localhost:7979":         200,
+		"rebind.evil.example":    http.StatusMisdirectedRequest,
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/settings/login", nil)
+		req.Host = host
+		req.Header.Set("X-Api-Key", "key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %q = %d, want %d", host, rec.Code, want)
+		}
+	}
+	// The UI page, with the API key in it, is refused too.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = "rebind.evil.example"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMisdirectedRequest || strings.Contains(rec.Body.String(), "apiKey") {
+		t.Errorf("UI on a foreign host = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// The Settings page can't save allowed hosts that would lock it out.
+func TestSaveAllowedHostsKeepsThisPage(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.APIKey = "key"
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(cfg, engine.New(nil, nil, nil, nil, log), nil, nil, fstest.MapFS{}, log, "dev")
+	s.SetSettings(fakeSettings{})
+	h := s.Handler()
+	for hosts, want := range map[string]int{
+		`["other.example"]`:                   400,
+		`["improvearr.example.com", "other"]`: 200,
+		`[]`:                                  200,
+	} {
+		body := `{"version":"v1","config":{"server":{"allowed_hosts":` + hosts + `}}}`
+		req := httptest.NewRequest("PUT", "/api/v1/settings", strings.NewReader(body))
+		req.Host = "improvearr.example.com:443"
+		req.Header.Set("X-Api-Key", "key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("allowed_hosts %s = %d %s, want %d", hosts, rec.Code, rec.Body.String(), want)
+		}
 	}
 }
