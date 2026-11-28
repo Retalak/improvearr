@@ -177,6 +177,14 @@ Check the [changelog](CHANGELOG.md) before upgrading. When a new version changes
 
 `improvearr --version` prints the version you're running; the web UI shows it at the bottom of the sidebar.
 
+## Setup
+
+1. **Download client category.** improvearr creates the `improvearr` category in qBittorrent if it's missing. In SABnzbd, create the category yourself. Its folder must be reachable from Sonarr/Radarr's containers, but **don't** set it as the category in any *arr download client.
+2. **Path mappings.** If qBittorrent/SABnzbd see the downloads under a different path than Sonarr/Radarr do, add `path_mappings` to the client. A mapping can be limited to one instance.
+3. **Quality profiles.** Turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS and autobrr pushes on for initial releases.
+4. **Hardlinks.** Turn on *Settings → Media Management → Use Hardlinks instead of Copy* in Sonarr/Radarr, so imported torrents keep seeding without taking extra space.
+5. **Sources.** Point improvearr at Prowlarr and/or autobrr (see below). Both are recommended. Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
+
 ## Rules
 
 | Rule | What it does | Default | Example |
@@ -210,14 +218,6 @@ Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr i
 
 How improvearr evaluates, holds, downloads and imports releases, why you can turn *Upgrades Allowed* off in Sonarr/Radarr, and how push mode differs: see [How it works](https://github.com/Retalak/improvearr/wiki/How-it-works) in the wiki.
 
-## Setup
-
-1. **Download client category.** improvearr creates the `improvearr` category in qBittorrent if it's missing. In SABnzbd, create the category yourself. Its folder must be reachable from Sonarr/Radarr's containers, but **don't** set it as the category in any *arr download client.
-2. **Path mappings.** If qBittorrent/SABnzbd see the downloads under a different path than Sonarr/Radarr do, add `path_mappings` to the client. A mapping can be limited to one instance.
-3. **Quality profiles.** Turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS and autobrr pushes on for initial releases.
-4. **Hardlinks.** Turn on *Settings → Media Management → Use Hardlinks instead of Copy* in Sonarr/Radarr, so imported torrents keep seeding without taking extra space.
-5. **Sources.** Point improvearr at Prowlarr and/or autobrr (see below). Both are recommended. Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
-
 ### Prowlarr polling
 
 See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling) in the wiki: what each poll costs your indexers, and how the interval works across restarts.
@@ -242,20 +242,7 @@ Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/pu
 
 ## Dry run
 
-Start with `dry_run: true` (the example config has it on): improvearr then evaluates and holds releases as usual, but doesn't download, push, import or remove anything on its own. See [Dry run](https://github.com/Retalak/improvearr/wiki/Dry-run) in the wiki for what still happens for real and what to expect when you turn it off.
-
-## Running
-
-See [Installing](#installing) to get improvearr running, then open http://localhost:7979 (or your server's address). These wiki pages cover using it:
-
-- [Running](https://github.com/Retalak/improvearr/wiki/Running): the web UI's tabs
-- [API key](https://github.com/Retalak/improvearr/wiki/API-key)
-- [UI login](https://github.com/Retalak/improvearr/wiki/UI-login)
-- [Allowed host names](https://github.com/Retalak/improvearr/wiki/Allowed-host-names)
-- [Keeping secrets out of the config file](https://github.com/Retalak/improvearr/wiki/Keeping-secrets-out-of-the-config-file)
-- [Config changes](https://github.com/Retalak/improvearr/wiki/Config-changes), including editing settings in the UI
-- [Release history](https://github.com/Retalak/improvearr/wiki/Release-history)
-- [Activity log](https://github.com/Retalak/improvearr/wiki/Activity-log)
+Start with `dry_run: true` (the example config has it on): improvearr then evaluates and holds releases as usual, but doesn't download, push, import or remove anything on its own. See [Dry run](https://github.com/Retalak/improvearr/wiki/Dry-run) in the wiki for more information.
 
 ### Reverse proxy
 
@@ -288,6 +275,17 @@ handle /improvearr* {
 ```
 
 Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, that's fine: improvearr's login uses its own cookie, not the `Authorization` header. The webhook and compat endpoints always need improvearr's API key.
+
+## Other useful information
+
+- [Running](https://github.com/Retalak/improvearr/wiki/Running)
+- [API key](https://github.com/Retalak/improvearr/wiki/API-key)
+- [UI login](https://github.com/Retalak/improvearr/wiki/UI-login)
+- [Allowed host names](https://github.com/Retalak/improvearr/wiki/Allowed-host-names)
+- [Keeping secrets out of the config file](https://github.com/Retalak/improvearr/wiki/Keeping-secrets-out-of-the-config-file)
+- [Config changes](https://github.com/Retalak/improvearr/wiki/Config-changes)
+- [Release history](https://github.com/Retalak/improvearr/wiki/Release-history)
+- [Activity log](https://github.com/Retalak/improvearr/wiki/Activity-log)
 
 ### Development
 
@@ -346,8 +344,7 @@ web/                   React + Vite UI (built into internal/web/dist)
 
 - [ ] **Season packs** are imported as a unit once *no* episode in the pack is being watched. Files that aren't upgrades are skipped, not imported. Importing the other episodes while one is being watched is not supported yet.
 - [ ] **Indexer flags** (freeleech, internal, …) aren't passed through yet, so custom formats that rely on them don't match on import.
-- [ ] **Sonarr/Radarr's Activity → Queue** doesn't show improvearr's downloads, because the *arrs don't track them. Use improvearr's *Active* tab instead. History shows the import.
-- [ ] **Upgrade counts** include only upgrades made through improvearr. Seeding counts from the *arrs' import history is planned.
+- [ ] **Sonarr/Radarr's Activity → Queue** doesn't show improvearr's downloads, because the *arrs don't track them. Use improvearr's *Active* tab instead. Upgraded shows the import.
 - [ ] More download clients (Transmission, Deluge, NZBGet), and notifications in the UI.
 - [ ] A "release age" rule (minimum time since publish, as well as the delay from first seen).
 
