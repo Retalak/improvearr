@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -226,5 +227,61 @@ func TestDeleteUpgraded(t *testing.T) {
 	}
 	if _, err := s.Get(ctx, rejected); err != nil {
 		t.Fatalf("rejected candidate deleted by DeleteUpgraded: %v", err)
+	}
+}
+
+func TestPage(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "page.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	add := func(title, group string, st Status) {
+		t.Helper()
+		c := &Candidate{Instance: "s", GroupKey: group, Source: "t", Title: title, Protocol: "torrent",
+			Status: st, FirstSeen: now, HoldUntil: now}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Inserted oldest first: a1, b1, lone1, a2, lone2, rej, b2.
+	add("a1", "a", StatusHeld)
+	add("b1", "b", StatusHeld)
+	add("lone1", "", StatusHeld)
+	add("a2", "a", StatusHeld)
+	add("lone2", "", StatusHeld)
+	add("rej", "a", StatusRejected)
+	add("b2", "b", StatusHeld)
+
+	titles := func(cs []Candidate) (out []string) {
+		for _, c := range cs {
+			out = append(out, c.Title)
+		}
+		return out
+	}
+	check := func(name string, opts PageOpts, wantTotal int, want ...string) {
+		t.Helper()
+		cs, total, err := s.Page(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := titles(cs); total != wantTotal || strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: got %v (total %d), want %v (total %d)", name, got, total, want, wantTotal)
+		}
+	}
+	held := []Status{StatusHeld}
+	check("releases p1", PageOpts{Statuses: held, Limit: 2}, 6, "b2", "lone2")
+	check("releases p2", PageOpts{Statuses: held, Limit: 2, Offset: 2}, 6, "a2", "lone1")
+	check("all statuses", PageOpts{Limit: 1}, 7, "b2")
+	// Entries: b (newest b2), lone2, a (newest a2), lone1. Groups stay whole.
+	check("entries p1", PageOpts{Statuses: held, Limit: 2, Grouped: true}, 4, "b2", "b1", "lone2")
+	check("entries p2", PageOpts{Statuses: held, Limit: 2, Offset: 2, Grouped: true}, 4, "a2", "a1", "lone1")
+	check("entries past end", PageOpts{Statuses: held, Limit: 2, Offset: 4, Grouped: true}, 4)
+
+	if n, err := s.CountEntries(ctx, StatusHeld); err != nil || n != 4 {
+		t.Errorf("CountEntries(held) = %d, %v; want 4", n, err)
 	}
 }
