@@ -6,13 +6,18 @@ COPY web/ ./
 RUN npm run build
 
 FROM golang:1.26-alpine AS build
-ARG VERSION=dev
+ENV CGO_ENABLED=0
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+# Compile the dependencies (mostly modernc.org/sqlite) in their own layer, so
+# it is reused until go.mod or go.sum change. A package missing from this list
+# is only compiled in the step below, never left out.
+RUN go build modernc.org/sqlite golang.org/x/crypto/bcrypt gopkg.in/yaml.v3
+ARG VERSION=dev
 COPY . .
 COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
-RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" -o /improvearr ./cmd/improvearr
+RUN go build -ldflags "-s -w -X main.version=${VERSION}" -o /improvearr ./cmd/improvearr
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata
