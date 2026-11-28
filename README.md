@@ -6,6 +6,8 @@ An *arr-style companion for **Sonarr** and **Radarr** that takes over *upgrades*
 
 improvearr watches new releases from **Prowlarr** and **autobrr**. For each one, it asks Sonarr/Radarr whether the release would be an upgrade under your existing **quality profiles and custom formats**, then adds rules of its own.
 
+![The improvearr queue: held upgrades waiting for their delay, grouped by shared episode](docs/screenshot-queue.png)
+
 > [!NOTE]
 > **AI-generated code.** improvearr was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
 
