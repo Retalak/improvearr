@@ -186,12 +186,26 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		return waitErr("loading current files", err)
 	}
 
+	// When several importable files cover the same episode (usually the full
+	// file plus a sample the *arr did not flag), only the largest is imported.
+	largest := map[int]int{} // episode/movie ID -> index into preview
+	for i, it := range preview {
+		if it.MediaID() != parsed.Media.ID || len(it.Rejections) > 0 {
+			continue
+		}
+		for _, id := range it.ItemIDs() {
+			if j, ok := largest[id]; !ok || it.Size > preview[j].Size {
+				largest[id] = i
+			}
+		}
+	}
+
 	plan := importPlan{Previous: map[int]int{}}
 	// The episodes this release won among the releases held with it; files for
 	// other episodes are left to the releases that won them.
 	owned := c.Owned()
 	files := map[int]*arr.MediaFile{}
-	for _, it := range preview {
+	for i, it := range preview {
 		name := it.Name
 		if name == "" {
 			name = it.Path
@@ -212,6 +226,14 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		itemIDs := it.ItemIDs()
 		if len(itemIDs) == 0 {
 			plan.Skipped = append(plan.Skipped, name+": no episodes matched")
+			continue
+		}
+		if j, dup := duplicateOf(largest, i, itemIDs); dup {
+			other := preview[j].Name
+			if other == "" {
+				other = preview[j].Path
+			}
+			plan.Skipped = append(plan.Skipped, name+": smaller duplicate of "+other+" (likely a sample)")
 			continue
 		}
 		if !covers(owned, itemIDs) {
@@ -422,6 +444,17 @@ func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteD
 		e.log.Warn("removing download", "client", client.Name(), "title", c.Title, "err", err)
 		e.act.Errorf("%s: removing download from %s: %v", describe(c), client.Name(), err)
 	}
+}
+
+// duplicateOf reports whether a larger preview file than file i covers any of
+// its items, and which one.
+func duplicateOf(largest map[int]int, i int, itemIDs []int) (int, bool) {
+	for _, id := range itemIDs {
+		if j, ok := largest[id]; ok && j != i {
+			return j, true
+		}
+	}
+	return 0, false
 }
 
 func mediaNoun(k arr.Kind) string {
