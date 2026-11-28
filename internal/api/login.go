@@ -138,10 +138,16 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // loginPage writes the sign-in form. It is sent with 401 but no
 // WWW-Authenticate header, so the browser shows the page rather than its
 // own basic auth prompt.
+//
+// The fields have no autofocus. When the page is reached from another
+// improvearr page (signing out, a failed attempt), autofocus focuses the
+// username before password manager extensions start listening, so clicking
+// it fires no focus event and their autofill menu (e.g. Proton Pass's) never
+// opens. The setup page leaves it out for the same reason.
 func (s *Server) loginPage(w http.ResponseWriter, srv config.Server, next, msg string) {
 	body := `<form method="post" action="` + html.EscapeString(srv.URLBase+"/login") + `">
 <h1>improve<span>arr</span></h1>` + errorHTML(msg) + `
-<label>Username<input name="username" autocomplete="username" required autofocus></label>
+<label>Username<input name="username" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
 <input type="hidden" name="next" value="` + html.EscapeString(next) + `">
 <button type="submit">Sign in</button>
