@@ -20,10 +20,18 @@ COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
 RUN go build -ldflags "-s -w -X main.version=${VERSION}" -o /improvearr ./cmd/improvearr
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata
+# improvearr runs as user and group 1000, not root. /config must be writable
+# by it: a new named volume takes this directory's owner; for a bind mount,
+# chown the host folder to 1000:1000 (or run with --user/user: as its owner).
+RUN apk add --no-cache ca-certificates tzdata \
+ && addgroup -g 1000 improvearr \
+ && adduser -D -H -u 1000 -G improvearr -h /config improvearr \
+ && mkdir /config && chown 1000:1000 /config
 COPY --from=build /improvearr /usr/local/bin/improvearr
 ENV IMPROVEARR_CONFIG=/config/config.yml
 VOLUME /config
 WORKDIR /config
 EXPOSE 7979
+# Numeric, so Kubernetes' runAsNonRoot can check it.
+USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/improvearr"]

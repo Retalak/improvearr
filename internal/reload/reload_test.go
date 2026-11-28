@@ -334,3 +334,18 @@ func TestWatchReloadsChangedSecretFile(t *testing.T) {
 	}
 	t.Fatal("watcher did not pick up the changed secret file")
 }
+
+// server.allowed_hosts applies without a restart.
+func TestReloadAppliesAllowedHosts(t *testing.T) {
+	h := newHarness(t, baseConfig)
+	yml := strings.Replace(baseConfig, `server: {listen: ":7979",`, `server: {listen: ":7979", allowed_hosts: [Improvearr.Example.com],`, 1)
+	if err := h.reload(t, yml); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.r.Current().Server.AllowedHosts; len(got) != 1 || got[0] != "improvearr.example.com" {
+		t.Errorf("allowed hosts = %q", got)
+	}
+	if msg := h.lastActivity(); !strings.Contains(msg, "server.allowed_hosts") {
+		t.Errorf("activity = %q", msg)
+	}
+}

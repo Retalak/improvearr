@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -283,5 +285,29 @@ func TestSABnzbd(t *testing.T) {
 	bad, _ := New(config.DownloadClient{Name: "sab", Type: "sabnzbd", URL: srv.URL, APIKey: "wrong"})
 	if err := bad.Ping(ctx); err == nil || !strings.Contains(err.Error(), "API Key") {
 		t.Fatalf("expected api key error, got %v", err)
+	}
+}
+
+// A torrent URL must not get the download client's session cookie, even when
+// it points (or redirects) at the download client itself.
+func TestFetchTorrentSendsNoCookies(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/file.torrent", http.StatusFound)
+			return
+		}
+		got = r.Header.Get("Cookie")
+		_, _ = w.Write([]byte("d4:infod4:name1:xee"))
+	}))
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	u, _ := url.Parse(srv.URL)
+	jar.SetCookies(u, []*http.Cookie{{Name: "SID", Value: "session", Path: "/"}})
+	if _, _, err := fetchTorrent(context.Background(), &http.Client{Jar: jar}, srv.URL+"/redirect"); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("torrent request sent cookies %q", got)
 	}
 }

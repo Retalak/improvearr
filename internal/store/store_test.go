@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -457,5 +458,30 @@ func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
 		if c.FilteredOut {
 			t.Errorf("%s marked filtered out without a filter", c.Title)
 		}
+	}
+}
+
+// The database is readable only by improvearr's user, new or made by an
+// earlier version as 0644.
+func TestDatabaseFileMode(t *testing.T) {
+	dir := t.TempDir()
+	fresh, old := filepath.Join(dir, "new.db"), filepath.Join(dir, "old.db")
+	if err := os.WriteFile(old, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{fresh, old} {
+		st, err := Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetString(context.Background(), "k", "v"); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{p, p + "-wal"} {
+			if fi, err := os.Stat(f); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("%s: mode %v, err %v; want 0600", filepath.Base(f), fi.Mode().Perm(), err)
+			}
+		}
+		st.Close()
 	}
 }

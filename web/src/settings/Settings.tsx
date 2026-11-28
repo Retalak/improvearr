@@ -96,7 +96,7 @@ export default function Settings({ onDirtyChange, onSaved }: { onDirtyChange?: (
   }, [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
-  const errors = useMemo(() => (doc ? validate(doc) : {}), [doc])
+  const errors = useMemo(() => (doc ? validate(doc, snap?.config) : {}), [doc, snap])
   const shownErrors = showErrors ? errors : {}
   const errorTabs = useMemo(() => {
     const m = new Map<TabId, number>()
@@ -382,6 +382,7 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
   const b = (p: Path) => bind(doc, update, errors, p)
   const listen = b(['server', 'listen'])
   const base = b(['server', 'url_base'])
+  const hosts = b(['server', 'allowed_hosts'])
   return (
     <>
       <Login />
@@ -401,6 +402,24 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
           }
         >
           <TextInput mono value={base.value as string} placeholder="/ (none)" onChange={(v) => base.set(v || undefined)} />
+        </Field>
+        <Field
+          label="Allowed host names"
+          error={hosts.error}
+          help={
+            <>
+              The names improvearr is reached by, such as improvearr.example.com, or *.example.com for every name below one. Requests
+              for any other name are refused, which stops a web page on another site from reading improvearr through DNS rebinding.
+              IP addresses and localhost always work. Include the names your reverse proxy and autobrr use (e.g. the container name
+              improvearr). Empty allows any name.
+            </>
+          }
+        >
+          <TagsInput
+            value={Array.isArray(hosts.value) ? (hosts.value as string[]) : []}
+            placeholder={`Any name (e.g. ${location.hostname || 'improvearr.example.com'})`}
+            onChange={(v) => hosts.set(v.length ? v.map(String) : undefined)}
+          />
         </Field>
       </Section>
     </>
@@ -747,13 +766,13 @@ function ClientForm({ doc, update, errors, i, onRemove }: TabProps & { i: number
             <Field label="Username">
               <TextInput value={user.value as string} onChange={(v) => user.set(v || undefined)} />
             </Field>
-            <Field label="Password" help="After a rejected login improvearr stops contacting the client until its settings change, so a wrong password doesn’t get improvearr’s IP banned.">
-              <SecretInput value={pass.value} file={secretFile(doc, ['download_clients', i, 'password'])} onChange={pass.set} />
+            <Field label="Password" error={pass.error} help="After a rejected login improvearr stops contacting the client until its settings change, so a wrong password doesn’t get improvearr’s IP banned.">
+              <SecretInput value={pass.value} invalid={!!pass.error} file={secretFile(doc, ['download_clients', i, 'password'])} onChange={pass.set} />
             </Field>
           </>
         ) : (
-          <Field label="API key" help="SABnzbd → Config → General → API Key.">
-            <SecretInput value={key.value} file={secretFile(doc, ['download_clients', i, 'api_key'])} onChange={key.set} />
+          <Field label="API key" error={key.error} help="SABnzbd → Config → General → API Key.">
+            <SecretInput value={key.value} invalid={!!key.error} file={secretFile(doc, ['download_clients', i, 'api_key'])} onChange={key.set} />
           </Field>
         )}
         <Field

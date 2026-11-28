@@ -163,16 +163,24 @@ func TestRegenerateAPIKeyRefusesConfiguredKey(t *testing.T) {
 func TestDecodeSettingsEntityFillsSavedSecrets(t *testing.T) {
 	h := newHarness(t, baseConfig)
 	var ic config.ArrInstance
-	doc := `{"name":"tv2","url":"http://other","api_key":"<secret:radarr.0.api_key>"}`
-	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(doc), &ic); err != nil {
+	doc := `{"name":"movies2","url":"http://radarr/","api_key":"<secret:radarr.0.api_key>"}`
+	if err := h.r.DecodeSettingsEntity(context.Background(), "radarr", []byte(doc), &ic); err != nil {
 		t.Fatal(err)
 	}
-	if ic.Name != "tv2" || ic.URL != "http://other" || ic.APIKey != "k" {
+	if ic.Name != "movies2" || ic.URL != "http://radarr/" || ic.APIKey != "k" {
 		t.Errorf("decoded %+v", ic)
 	}
-	bad := `{"api_key":"<secret:prowlarr.api_key>"}` // nothing saved there
-	if err := h.r.DecodeSettingsEntity(context.Background(), []byte(bad), &ic); err == nil {
-		t.Error("an unresolvable placeholder decoded")
+	for _, bad := range []struct{ kind, doc string }{
+		{"prowlarr", `{"url":"http://p","api_key":"<secret:prowlarr.api_key>"}`}, // nothing saved there
+		// A saved secret is never sent to a URL other than its own.
+		{"radarr", `{"name":"movies","url":"http://attacker","api_key":"<secret:radarr.0.api_key>"}`},
+		// Nor put into a different kind of setting.
+		{"tracearr", `{"url":"http://radarr","api_key":"<secret:radarr.0.api_key>"}`},
+		{"sonarr", `{"name":"tv","url":"http://sonarr","api_key":"<secret:server.api_key>"}`},
+	} {
+		if err := h.r.DecodeSettingsEntity(context.Background(), bad.kind, []byte(bad.doc), &ic); err == nil {
+			t.Errorf("%s %s decoded", bad.kind, bad.doc)
+		}
 	}
 }
 
@@ -202,7 +210,7 @@ func TestSettingsKeepSecretFiles(t *testing.T) {
 	// A connection test reads the key from the file too.
 	var ic config.ArrInstance
 	b, _ := json.Marshal(tv)
-	if err := h.r.DecodeSettingsEntity(context.Background(), b, &ic); err != nil || ic.APIKey != "from-file" {
+	if err := h.r.DecodeSettingsEntity(context.Background(), "sonarr", b, &ic); err != nil || ic.APIKey != "from-file" {
 		t.Errorf("decoded key %q, err %v", ic.APIKey, err)
 	}
 }
@@ -217,5 +225,24 @@ func TestRegenerateAPIKeyRefusesKeyFromFile(t *testing.T) {
 	var invalid *settings.InvalidError
 	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), keyFile) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Saving from the Settings page leaves config.yml (and its .bak) readable
+// only by improvearr's user, whatever its mode was.
+func TestSavedConfigFileMode(t *testing.T) {
+	h := newHarness(t, baseConfig)
+	if err := os.Chmod(h.path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, m := settingsDoc(t, h)
+	m["rules"].(map[string]any)["delay"] = "2h"
+	if _, err := save(t, h, m, snap.Version); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{h.path, h.path + ".bak"} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != ConfigFileMode {
+			t.Errorf("%s: mode %v, err %v; want 0600", p, fi.Mode().Perm(), err)
+		}
 	}
 }

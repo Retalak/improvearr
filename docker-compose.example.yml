@@ -7,5 +7,10 @@ services:
       - "7979:7979"
     environment:
       - TZ=Europe/London
+    # The image runs as user 1000:1000. To run as another user, set its ids here
+    # (e.g. user: "1001:1001") and make ./config owned by it.
+    # user: "1000:1000"
     volumes:
-      - ./config:/config   # put config.yml here; improvearr.db is created alongside it
+      # Put config.yml here; improvearr.db is created alongside it. The folder
+      # must be writable by the user improvearr runs as: chown -R 1000:1000 ./config
+      - ./config:/config

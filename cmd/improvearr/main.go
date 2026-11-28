@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -44,7 +45,23 @@ func main() {
 	}
 }
 
+// permissionHint adds what to do to a permission error from a file
+// improvearr needs, typically after the Docker image moved from root to user
+// 1000 and the config folder still belongs to root.
+func permissionHint(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w (improvearr runs as user %d: make its config folder and files owned by that user, "+
+			"e.g. chown -R %d:%d ./config for Docker)", err, os.Getuid(), os.Getuid(), os.Getgid())
+	}
+	return err
+}
+
 func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
+	err := runApp(cfgPath, watch, log)
+	return permissionHint(err)
+}
+
+func runApp(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return err
@@ -52,6 +69,12 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	cfg, err := config.Parse(raw, cfgPath)
 	if err != nil {
 		return err
+	}
+	// The config holds the services' API keys and passwords.
+	if fi, err := os.Stat(cfgPath); err == nil && fi.Mode().Perm() != reload.ConfigFileMode {
+		if err := os.Chmod(cfgPath, reload.ConfigFileMode); err != nil {
+			log.Warn("couldn't make the config file readable only by improvearr's user", "path", cfgPath, "err", err)
+		}
 	}
 	st, err := store.Open(cfg.Database)
 	if err != nil {

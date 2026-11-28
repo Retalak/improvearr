@@ -114,6 +114,8 @@ Pick one of two options:
   ```
   Use `"instance":"<name>"` instead of `"type"` to target a single instance.
 
+Releases sent to improvearr (both autobrr options and `POST /api/v1/releases`) can be up to 64 KiB of JSON. A real release, even one with a long magnet link, is a few KiB. A larger request is refused with `413 Request Entity Too Large`.
+
 ### Tracearr
 
 Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/public/streams` with `Authorization: Bearer trr_pub_…`. It matches streams by TVDB/TMDB/IMDB ID, falls back to the normalised title, and for TV also checks season/episode.
@@ -182,7 +184,22 @@ The web UI login is kept in improvearr's database, not in `config.yml`. The user
 docker exec improvearr improvearr reset-login   # in Docker
 ```
 
-Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends the session on the server too, so a copy of the cookie stops working. Changing the username, password or API key signs every browser out. After 10 failed sign-ins within 15 minutes from one address, improvearr refuses sign-ins from that address until the oldest failure is 15 minutes old. Behind a reverse proxy every client has the proxy's address. Sending the same wrong credentials again doesn't count as another failure, so a proxy that forwards its own basic auth header doesn't trigger the limit. Forms and API calls that change something are refused when a browser sends them from another site. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+
+### Allowed host names
+
+Set `server.allowed_hosts` (or *Settings → Security → Allowed host names*) to the names improvearr is reached by, and it refuses requests for any other name with `421 Misdirected Request`. This blocks DNS rebinding: a web page on another site that points its own name at improvearr's address, so your browser lets it read improvearr. That matters most with the login turned off, as the UI page carries the API key.
+
+```yaml
+server:
+  allowed_hosts: [improvearr.example.com, improvearr, "*.lan"]
+```
+
+- IP addresses and `localhost` always work, so you can't lock yourself out of `http://<ip>:7979`.
+- `*.example.com` allows every name below `example.com`.
+- List every name in use: the one in your browser, the one your reverse proxy sends (nginx sends the upstream name unless you set `proxy_set_header Host $host`), and the one autobrr and other apps use, often the container name. A refused name is logged once: `request refused: host name not in server.allowed_hosts`.
+- The Settings page won't save a list that leaves out the name it was opened by.
+- Empty (the default) allows any name. Changes apply without a restart.
 
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
 
@@ -223,7 +240,7 @@ secrets:
 - A setting and its `_file` can't both be set. A missing, unreadable or empty file is an error, so the config isn't loaded (on a reload, the running settings are kept).
 - The files are watched along with `config.yml`. When one changes, such as a rotated secret, improvearr reloads.
 - The Settings page shows these secrets as *Read from &lt;path&gt;*. You change them in the file, not in the page, and saving the page leaves the `_file` settings as they are.
-- Keep the files readable only by the user improvearr runs as (`chmod 400`).
+- Keep the files readable only by the user improvearr runs as (`chmod 400`). improvearr does this itself for `config.yml` (and its `.bak`), the database and the activity log: it sets them to `0600` when it starts and whenever it writes them.
 
 ### Reverse proxy
 
@@ -267,7 +284,7 @@ The **Settings** page edits `config.yml` and applies the change at once, the sam
 
 - Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
 - The previous version of the file is saved as `config.yml.bak` next to it.
-- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
+- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. A saved secret is only sent to the URL it was saved with: if you change an entry's URL, enter its API key or password again. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
 - **Test connection** (on each Sonarr/Radarr instance, download client, Prowlarr and Tracearr) connects with the settings as they are in the form, before you save, using the saved secret for any you haven't retyped. For Sonarr/Radarr it also checks that the app at that address is the right one. The Prowlarr test only calls Prowlarr's status endpoint, so no indexer is queried.
 - The **Quality profiles** rule lists each instance's quality profiles to add with one click (the global rules list every instance's). Names that match no profile are flagged.
 - Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.
@@ -323,6 +340,14 @@ The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (
 
 Docker: `docker compose -f docker-compose.example.yml up -d --build` (the config goes in `./config/config.yml`).
 
+The image runs as user and group `1000`, not root. The config folder must be writable by that user:
+
+```bash
+sudo chown -R 1000:1000 ./config
+```
+
+This includes upgrading from an image that ran as root, whose files belong to root. Until you change their owner, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
+
 ### Development
 
 ```bash
@@ -330,6 +355,13 @@ make test                 # go vet + unit/integration tests
 go run ./cmd/improvearr   # backend on :7979
 cd web && npm run dev     # UI with hot reload on :5173, proxies /api to :7979
                           # put VITE_API_KEY=<key> in web/.env.local
+```
+
+The *Vulnerability scan* workflow runs `govulncheck` and `npm audit` on every push to `main`, on pull requests, and every Monday. It fails when the Go code calls something with a known vulnerability, or when a package bundled into the UI has one. Findings in build tools such as `vite` are listed without failing it. To run the same checks locally:
+
+```bash
+go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+cd web && npm audit --omit=dev
 ```
 
 ## Layout
