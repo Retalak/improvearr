@@ -27,12 +27,12 @@ RUN GOARM=${TARGETVARIANT#v} go build -trimpath -ldflags "-s -w -X main.version=
 # The image's user and its /config folder are made on the build platform too,
 # so no step runs under emulation. The base image already has the CA
 # certificates, and the time zone data is built into the binary.
-FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS rootfs
+FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS rootfs
 RUN addgroup -g 1000 improvearr \
  && adduser -D -H -u 1000 -G improvearr -h /config improvearr \
  && mkdir /config
 
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 LABEL org.opencontainers.image.title="improvearr" \
       org.opencontainers.image.description="Selective upgrades for Sonarr and Radarr" \
       org.opencontainers.image.source="https://github.com/Retalak/improvearr" \
