@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -114,79 +113,6 @@ func mergeGroups(ctx context.Context, tx *sql.Tx, into string, others []string) 
 	_, err = tx.ExecContext(ctx, `UPDATE candidates SET hold_until=?, delay_factor=?
 		WHERE group_key=? AND status=? AND skip_delay=0`, t, f, into, StatusHeld)
 	return err
-}
-
-// MergeOverlapping merges groups of held and in-flight releases that share an
-// item into clusters. Databases from before clusters, where only releases for
-// exactly the same items were grouped, need it once; it is cheap and safe to
-// run on every start.
-func (s *Store) MergeOverlapping(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id, instance, group_key, item_ids FROM candidates
-		WHERE `+unfinishedSQL+` AND group_key<>'' AND group_key NOT LIKE 'missing:%' ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	// Union-find over group keys: groups sharing an item are one cluster.
-	parent := map[string]string{}
-	var find func(string) string
-	find = func(k string) string {
-		if parent[k] != k {
-			parent[k] = find(parent[k])
-		}
-		return parent[k]
-	}
-	var order []string           // group keys, oldest first
-	owner := map[string]string{} // "instance/item" -> a group holding it
-	for rows.Next() {
-		var id int64
-		var inst, key, ids string
-		if err := rows.Scan(&id, &inst, &key, &ids); err != nil {
-			rows.Close()
-			return err
-		}
-		if _, ok := parent[key]; !ok {
-			parent[key] = key
-			order = append(order, key)
-		}
-		var items []int
-		_ = json.Unmarshal([]byte(ids), &items)
-		for _, it := range items {
-			k := fmt.Sprintf("%s/%d", inst, it)
-			if o, ok := owner[k]; ok {
-				a, b := find(o), find(key)
-				if a != b {
-					// The older group names the cluster.
-					if slices.Index(order, a) > slices.Index(order, b) {
-						a, b = b, a
-					}
-					parent[b] = a
-				}
-			} else {
-				owner[k] = key
-			}
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	members := map[string][]string{}
-	for _, k := range order {
-		if r := find(k); r != k {
-			members[r] = append(members[r], k)
-		}
-	}
-	for into, others := range members {
-		if err := mergeGroups(ctx, tx, into, others); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 // GroupInFlight returns a group's releases that are downloading, downloaded or importing.

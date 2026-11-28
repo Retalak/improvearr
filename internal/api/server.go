@@ -93,7 +93,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/candidates", s.listCandidates)
 	mux.HandleFunc("POST /api/v1/candidates/{id}/force", s.forceCandidate)
 	mux.HandleFunc("POST /api/v1/candidates/{id}/reject", s.rejectCandidate)
-	mux.HandleFunc("GET /api/v1/config", s.getConfig)
 	mux.HandleFunc("GET /api/v1/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/v1/settings", s.putSettings)
 	mux.HandleFunc("GET /api/v1/settings/apikey", s.getAPIKey)
@@ -409,11 +408,6 @@ func (s *Server) rejectCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) {
-	// Secrets are tagged json:"-" in the config types, so this is safe to expose.
-	writeJSON(w, 200, s.cfg.Load())
 }
 
 var errNoSettings = errors.New("settings can't be edited in this build")

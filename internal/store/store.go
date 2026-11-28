@@ -199,23 +199,15 @@ const FileMode = 0o600
 
 func Open(path string) (*Store, error) {
 	// Create the file with these permissions before SQLite does (with its
-	// default 0644), and tighten a file made by an earlier version. SQLite
-	// gives the -wal and -shm files the database file's permissions. Best
-	// effort: the file may belong to another user. A file improvearr can't
-	// write is reported here, as SQLite's own error doesn't say why.
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		flag := os.O_RDWR
-		if suffix == "" {
-			flag |= os.O_CREATE
-		}
-		f, err := os.OpenFile(path+suffix, flag, FileMode)
-		if errors.Is(err, fs.ErrPermission) {
-			return nil, fmt.Errorf("opening the database: %w", err)
-		}
-		if err == nil {
-			_ = f.Chmod(FileMode)
-			_ = f.Close()
-		}
+	// default 0644). SQLite gives the -wal and -shm files the database file's
+	// permissions. A file improvearr can't write is reported here, as SQLite's
+	// own error doesn't say why.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, FileMode)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, fmt.Errorf("opening the database: %w", err)
+	}
+	if err == nil {
+		_ = f.Close()
 	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
@@ -225,49 +217,7 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
-	if err := migrate(db); err != nil {
-		return nil, err
-	}
-	st := &Store{db: db}
-	if err := st.MergeOverlapping(context.Background()); err != nil {
-		return nil, fmt.Errorf("merging overlapping holds: %w", err)
-	}
-	return st, nil
-}
-
-// migrate adds columns introduced after a database was created.
-func migrate(db *sql.DB) error {
-	added := []struct{ table, name, def, backfill string }{
-		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0", ""},
-		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0", ""},
-		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0", ""},
-		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0", ""},
-		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0", ""},
-		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''", ""},
-		{"candidates", "owned_label", "TEXT NOT NULL DEFAULT ''", ""},
-		{"candidates", "inflight_wait", "INTEGER NOT NULL DEFAULT 0", ""},
-		{"candidates", "download_failed", "INTEGER NOT NULL DEFAULT 0", ""},
-		// Only unmatched releases are stored without items.
-		{"candidates", "unmatched", "INTEGER NOT NULL DEFAULT 0",
-			`UPDATE candidates SET unmatched=1 WHERE item_ids IN ('null', '[]', '')`},
-	}
-	for _, col := range added {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, col.table, col.name).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
-				return err
-			}
-			if col.backfill != "" {
-				if _, err := db.Exec(col.backfill); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }

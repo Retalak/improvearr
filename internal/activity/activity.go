@@ -114,12 +114,6 @@ func (l *Log) openLocked() error {
 	if err != nil {
 		return err
 	}
-	// A file created by an earlier version (0644) is tightened, as are the
-	// days rotated from it. Best effort: the file may belong to another user.
-	_ = f.Chmod(fileMode)
-	for _, rotated := range l.rotatedFiles() {
-		_ = os.Chmod(rotated, fileMode)
-	}
 	l.f, l.day = f, l.now().Format("2006-01-02")
 	return nil
 }

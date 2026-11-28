@@ -171,7 +171,7 @@ func TestSetConfigChangesAPIKey(t *testing.T) {
 	s := New(cfg, engine.New(nil, nil, nil, nil, log), nil, nil, ui, log, "1")
 	h := s.Handler()
 	code := func(key string) int {
-		req := httptest.NewRequest("GET", "/api/v1/config", nil)
+		req := httptest.NewRequest("GET", "/api/v1/settings/apikey", nil)
 		req.Header.Set("X-Api-Key", key)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -217,7 +217,7 @@ func TestURLBase(t *testing.T) {
 	if rec := do("/improvearr?x=1"); rec.Code != 301 || rec.Header().Get("Location") != "/improvearr/?x=1" {
 		t.Errorf("base without slash = %d %q, want redirect to /improvearr/?x=1", rec.Code, rec.Header().Get("Location"))
 	}
-	for _, path := range []string{"/", "/api/v1/config", "/compat/radarr/api/v3/system/status", "/improvearrx/", "/logo.svg"} {
+	for _, path := range []string{"/", "/api/v1/settings/apikey", "/compat/radarr/api/v3/system/status", "/improvearrx/", "/logo.svg"} {
 		if rec := do(path); rec.Code != 404 {
 			t.Errorf("GET %s outside the base = %d, want 404", path, rec.Code)
 		}
@@ -225,14 +225,14 @@ func TestURLBase(t *testing.T) {
 	if rec, body := get(t, h, "/improvearr/compat/radarr/api/v3/system/status"); rec.Code != 200 || body["appName"] != "Radarr" {
 		t.Errorf("compat under base = %d %v", rec.Code, body)
 	}
-	if rec, _ := get(t, h, "/improvearr/api/v1/config"); rec.Code != 200 {
+	if rec, _ := get(t, h, "/improvearr/api/v1/settings/apikey"); rec.Code != 200 {
 		t.Errorf("api under base = %d", rec.Code)
 	}
 	if rec, _ := get(t, h, "/improvearr/api/v1/nope"); rec.Code != 404 {
 		t.Errorf("unknown api path under base = %d, want JSON 404", rec.Code)
 	}
 	// The API key is still required under the base.
-	req := httptest.NewRequest("GET", "/improvearr/api/v1/config", nil)
+	req := httptest.NewRequest("GET", "/improvearr/api/v1/settings/apikey", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 401 {

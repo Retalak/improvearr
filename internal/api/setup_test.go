@@ -30,7 +30,7 @@ func TestSetupPageUntilLoginChosen(t *testing.T) {
 		}
 	}
 	// The API still needs the API key.
-	if rec := getWith(h, "/api/v1/config"); rec.Code != 401 {
+	if rec := getWith(h, "/api/v1/settings/apikey"); rec.Code != 401 {
 		t.Errorf("API without key = %d", rec.Code)
 	}
 	if rec := postLogin(h, "/login", "admin", "", "/"); rec.Code != 401 {
@@ -138,7 +138,7 @@ func TestBasicAuthUsesLogin(t *testing.T) {
 		user, pass string
 		want       int
 	}{{"admin", "secret12", 200}, {"admin", "secret12", 200}, {"admin", "wrong", 401}, {"other", "secret12", 401}} {
-		req := httptest.NewRequest("GET", "/api/v1/config", nil)
+		req := httptest.NewRequest("GET", "/api/v1/settings/apikey", nil)
 		req.SetBasicAuth(tc.user, tc.pass)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
