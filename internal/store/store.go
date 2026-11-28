@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -395,6 +396,77 @@ type PageOpts struct {
 	// Grouped counts and pages by entry rather than by release: the releases
 	// sharing a group key are one entry, and a page never splits a group.
 	Grouped bool
+	Filter
+}
+
+// Filter narrows a page of candidates. The zero value matches everything.
+type Filter struct {
+	// Search matches, case-insensitively, a substring of the release title,
+	// media title, item label, indexer, source or reason.
+	Search    string
+	Instances []string // empty: every instance
+	Protocols []string // empty: every protocol
+	// Unmatched selects by whether the *arr matched the release to anything in
+	// its library (see Candidate.Unmatched).
+	Unmatched UnmatchedFilter
+}
+
+// UnmatchedFilter is Filter.Unmatched.
+type UnmatchedFilter string
+
+const (
+	UnmatchedAny     UnmatchedFilter = ""
+	UnmatchedExclude UnmatchedFilter = "exclude" // only releases that matched something
+	UnmatchedOnly    UnmatchedFilter = "only"    // only releases that matched nothing
+)
+
+// searchCols are the columns Filter.Search looks in.
+var searchCols = []string{"title", "media_title", "item_label", "indexer", "source", "reason"}
+
+// likeEscaper escapes LIKE wildcards in a search term (ESCAPE '\').
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// pageWhere is the WHERE clause (empty, or starting with "WHERE ") and its
+// arguments for statuses and f.
+func pageWhere(statuses []Status, f Filter) (string, []any) {
+	var conds []string
+	var args []any
+	in := func(col string, vals []string) {
+		if len(vals) == 0 {
+			return
+		}
+		conds = append(conds, col+` IN (`+placeholders(len(vals))+`)`)
+		for _, v := range vals {
+			args = append(args, v)
+		}
+	}
+	sts := make([]string, len(statuses))
+	for i, st := range statuses {
+		sts[i] = string(st)
+	}
+	in("status", sts)
+	in("instance", f.Instances)
+	in("protocol", f.Protocols)
+	switch f.Unmatched {
+	case UnmatchedExclude:
+		conds = append(conds, `unmatched=0`)
+	case UnmatchedOnly:
+		conds = append(conds, `unmatched=1`)
+	}
+	for _, term := range strings.Fields(f.Search) {
+		// Every word must appear, in any of the columns.
+		like := "%" + likeEscaper.Replace(term) + "%"
+		ors := make([]string, len(searchCols))
+		for i, col := range searchCols {
+			ors[i] = col + ` LIKE ? ESCAPE '\'`
+			args = append(args, like)
+		}
+		conds = append(conds, `(`+strings.Join(ors, ` OR `)+`)`)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return `WHERE ` + strings.Join(conds, ` AND `), args
 }
 
 // entryKey is the SQL for a candidate's entry: its group, or the release alone
@@ -411,7 +483,7 @@ func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, erro
 		limit = 200
 	}
 	offset := max(opts.Offset, 0)
-	where, args := statusWhere(opts.Statuses)
+	where, args := pageWhere(opts.Statuses, opts.Filter)
 	total, err := s.countEntries(ctx, where, args, opts.Grouped)
 	if err != nil {
 		return nil, 0, err
@@ -444,7 +516,7 @@ func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, erro
 // status if empty): groups count once, and releases without a group key count
 // alone.
 func (s *Store) CountEntries(ctx context.Context, statuses ...Status) (int, error) {
-	where, args := statusWhere(statuses)
+	where, args := pageWhere(statuses, Filter{})
 	return s.countEntries(ctx, where, args, true)
 }
 
@@ -456,17 +528,6 @@ func (s *Store) countEntries(ctx context.Context, where string, args []any, grou
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT `+what+` FROM candidates `+where, args...).Scan(&n)
 	return n, err
-}
-
-func statusWhere(statuses []Status) (string, []any) {
-	if len(statuses) == 0 {
-		return "", nil
-	}
-	args := make([]any, len(statuses))
-	for i, st := range statuses {
-		args[i] = st
-	}
-	return `WHERE status IN (` + placeholders(len(statuses)) + `)`, args
 }
 
 func placeholders(n int) string {

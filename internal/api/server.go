@@ -283,21 +283,31 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"downloadClients": clients, "monitoring": monitoring})
 }
 
-// listCandidates returns candidates, newest first. Query parameters: status
-// (comma-separated), limit (default 200, at most 1000), offset, and group=1 to
-// page by entry, where releases sharing a group key count as one and are never
-// split across pages. The X-Total-Count header holds the number of matching
-// entries.
+// listCandidates returns candidates, newest first. Query parameters: status,
+// instance and protocol (each comma-separated), q (words that must all appear
+// in the title, media, indexer, source or reason), unmatched (exclude: only
+// releases the *arr matched to something; only: only those it matched to
+// nothing), limit (default 200, at most 1000), offset, and group=1 to page by
+// entry, where releases sharing a group key count as one and are never split
+// across pages. The X-Total-Count header holds the number of matching entries.
 func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	opts := store.PageOpts{}
 	opts.Limit, _ = strconv.Atoi(q.Get("limit"))
 	opts.Offset, _ = strconv.Atoi(q.Get("offset"))
 	opts.Grouped, _ = strconv.ParseBool(q.Get("group"))
-	for _, st := range strings.Split(q.Get("status"), ",") {
-		if st != "" {
-			opts.Statuses = append(opts.Statuses, store.Status(st))
-		}
+	for _, st := range list(q.Get("status")) {
+		opts.Statuses = append(opts.Statuses, store.Status(st))
+	}
+	opts.Instances = list(q.Get("instance"))
+	opts.Protocols = list(q.Get("protocol"))
+	opts.Search = q.Get("q")
+	switch u := store.UnmatchedFilter(q.Get("unmatched")); u {
+	case store.UnmatchedAny, store.UnmatchedExclude, store.UnmatchedOnly:
+		opts.Unmatched = u
+	default:
+		writeErr(w, 400, fmt.Errorf("unmatched must be %q or %q", store.UnmatchedExclude, store.UnmatchedOnly))
+		return
 	}
 	cs, total, err := s.store.Page(r.Context(), opts)
 	if err != nil {
@@ -309,6 +319,17 @@ func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	writeJSON(w, 200, cs)
+}
+
+// list splits a comma-separated query parameter, dropping empty entries.
+func list(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // forceCandidate grabs a held release or imports a downloaded one now, bypassing timing gates.

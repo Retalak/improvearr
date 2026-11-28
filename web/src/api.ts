@@ -145,11 +145,18 @@ export interface CandidatePage {
   total: number
 }
 
+// exclude: only releases the *arr matched to something; only: only those it matched to nothing.
+export type UnmatchedFilter = '' | 'exclude' | 'only'
+
 export interface PageQuery {
   statuses?: Status[]
   limit: number
   offset: number
   grouped?: boolean
+  q?: string
+  instance?: string
+  protocol?: string
+  unmatched?: UnmatchedFilter
 }
 
 // config.yml as the Settings page edits it: the file's own values (unset
@@ -196,10 +203,14 @@ export interface SaveResult {
 
 export const api = {
   status: () => req<StatusResponse>('GET', '/api/v1/status'),
-  candidates: async ({ statuses, limit, offset, grouped }: PageQuery): Promise<CandidatePage> => {
+  candidates: async ({ statuses, limit, offset, grouped, ...filter }: PageQuery): Promise<CandidatePage> => {
     const q = new URLSearchParams({ limit: String(limit), offset: String(offset) })
     if (statuses?.length) q.set('status', statuses.join(','))
     if (grouped) q.set('group', '1')
+    if (filter.q?.trim()) q.set('q', filter.q.trim())
+    if (filter.instance) q.set('instance', filter.instance)
+    if (filter.protocol) q.set('protocol', filter.protocol)
+    if (filter.unmatched) q.set('unmatched', filter.unmatched)
     const res = await send('GET', `/api/v1/candidates?${q}`)
     const rows: Candidate[] = await res.json()
     const total = parseInt(res.headers.get('X-Total-Count') ?? '', 10)
