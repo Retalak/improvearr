@@ -599,9 +599,11 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <Services title="Apps" items={status?.instances} />
-        <Services title="Download clients" items={status?.downloadClients} />
-        <Services title="Monitoring" items={status?.monitoring} />
+        <div className="services">
+          <Services title="Apps" items={status?.instances} />
+          <Services title="Download clients" items={status?.downloadClients} />
+          <Services title="Monitoring" items={status?.monitoring} />
+        </div>
         <footer>
           {status?.version}
           {login ? (
