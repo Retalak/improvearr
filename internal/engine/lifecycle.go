@@ -240,7 +240,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 			plan.Skipped = append(plan.Skipped, name+": left to a better release for that episode")
 			continue
 		}
-		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore}
+		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore, ReleaseGroup: it.ReleaseGroup}
 		ok, repacks := true, map[int]bool{}
 		for _, id := range itemIDs {
 			fid := current[id]

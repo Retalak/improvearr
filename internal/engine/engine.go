@@ -175,10 +175,12 @@ func (e *Engine) evalOptions(ctx context.Context, inst *Instance) (EvalOptions, 
 	if err != nil {
 		return EvalOptions{}, fmt.Errorf("loading propers and repacks setting: %w", err)
 	}
+	ignore, refuse := revisionRules(propers, inst.importMode())
 	return EvalOptions{
 		MinFormatScoreGain:   inst.Config.Rules.MinFormatScoreGain,
 		IgnoreUpgradeAllowed: inst.importMode(),
-		IgnoreRevisions:      ignoreRevisions(propers, inst.importMode()),
+		IgnoreRevisions:      ignore,
+		RefuseRepacks:        refuse,
 	}, nil
 }
 
