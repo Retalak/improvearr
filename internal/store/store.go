@@ -122,7 +122,10 @@ func (c *Candidate) Owned() []int {
 
 type Store struct{ db *sql.DB }
 
-const schema = `
+// schemaV1 is the schema of the first release (v0.1.0), schema version 1. It
+// is frozen: later changes are new steps in migrations (migrate.go), never
+// edits here, so databases from every release upgrade the same way.
+const schemaV1 = `
 CREATE TABLE IF NOT EXISTS candidates (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	instance TEXT NOT NULL,
@@ -214,7 +217,8 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db, path, migrations); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db}, nil

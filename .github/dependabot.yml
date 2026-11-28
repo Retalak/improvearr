@@ -1,5 +1,6 @@
 # Keeps Go modules (including the govulncheck tool pinned in go.mod), the UI's
-# npm packages and the SHA-pinned GitHub Actions up to date.
+# npm packages, the SHA-pinned GitHub Actions and the Dockerfile's
+# digest-pinned base images up to date.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -12,5 +13,9 @@ updates:
       interval: weekly
   - package-ecosystem: npm
     directory: /web
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
     schedule:
       interval: weekly

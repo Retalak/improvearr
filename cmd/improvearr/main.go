@@ -10,8 +10,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
+	// Time zone data built in, so schedule.timezone and TZ work where the
+	// system has none: Windows, and the Docker image (no tzdata package).
+	_ "time/tzdata"
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/api"
@@ -23,7 +27,15 @@ import (
 	"github.com/Retalak/improvearr/internal/web"
 )
 
+// version is set at build time (-ldflags "-X main.version=0.1.0"). Builds
+// from an untagged checkout without the Makefile report "dev".
 var version = "dev"
+
+// versionString is what -version prints, e.g.
+// "improvearr 0.1.0 (go1.26.0 linux/amd64)".
+func versionString() string {
+	return fmt.Sprintf("improvearr %s (%s %s/%s)", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "reset-login" {
@@ -33,10 +45,19 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(versionString())
+		return
+	}
 	cfgPath := flag.String("config", envOr("IMPROVEARR_CONFIG", "config.yml"), "path to config file")
 	watch := flag.Duration("config-watch", durationEnvOr("IMPROVEARR_CONFIG_WATCH", 5*time.Second),
 		"how often to check the config file for changes (0 = only reload on SIGHUP)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(versionString())
+		return
+	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	if err := run(*cfgPath, *watch, log); err != nil {
