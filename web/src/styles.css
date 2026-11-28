@@ -55,7 +55,7 @@ td.title { word-break: break-all; max-width: 420px; }
 .cur { display: block; white-space: nowrap; }
 .cur-n { color: var(--muted); font-size: 12px; }
 /* A collapsed list is a button: its tip with every episode's file opens on hover, tap or focus. */
-.cur-list.collapsed { all: unset; display: inline-block; max-width: 100%; cursor: help; border-radius: 3px; }
+.cur-list.collapsed { all: unset; display: inline-block; max-width: 100%; cursor: default; border-radius: 3px; }
 .cur-list.collapsed .cur-n { text-decoration: underline dotted; text-underline-offset: 2px; }
 .cur-list.collapsed:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .status { white-space: nowrap; }
