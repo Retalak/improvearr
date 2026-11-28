@@ -670,7 +670,8 @@ export default function App() {
             <Filters
               value={filter}
               onChange={setFilter}
-              instances={status?.instances?.map((i) => i.name) ?? []}
+              // Releases belong to Sonarr and Radarr instances; the sidebar's Apps list also has Prowlarr.
+              instances={status?.instances?.filter((i) => i.kind === 'sonarr' || i.kind === 'radarr').map((i) => i.name) ?? []}
               statuses={current.statuses ?? allStatuses}
               unmatched={unmatchedTabs.includes(tab)}
             />
