@@ -53,6 +53,8 @@ export interface Candidate {
   ownedIds?: number[]
   ownedLabel?: string
   unmatched?: boolean // matched nothing in the *arr; purged after 7 days
+  // Returned with its queue group but doesn't match the filters: counts toward the group's picks, isn't shown.
+  filteredOut?: boolean
   itemLabel: string
   quality: string
   qualityRank: number

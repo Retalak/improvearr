@@ -111,8 +111,8 @@ const groupColors = ['#7d9cc9', '#9a8cc9', '#74b08a', '#6fa8c4', '#ad92b8', '#86
 
 interface Group {
   key: string
-  rows: Candidate[] // the picks first
-  picks: number // how many of rows are picks
+  rows: Candidate[] // the picks first; with a filter, also the releases it hides (filteredOut)
+  picks: ReadonlySet<number> // ids of the releases expected to be grabbed
   color: string
 }
 
@@ -153,19 +153,20 @@ function groupRows(rows: Candidate[]): Group[] {
       .map((g, i) => [g.key, groupColors[i % groupColors.length]]),
   )
   return groups.map(({ key, rows: rs }) => {
-    if (rs.length < 2) return { key, rows: rs, picks: 1, color: '' }
+    if (rs.length < 2) return { key, rows: rs, picks: new Set([rs[0].id]), color: '' }
+    // Picks come from every release of the group, including any the filters hide.
     const sorted = [...rs].sort(byPick)
     const picks = pickIds(sorted)
     return {
       key,
       rows: [...sorted.filter((c) => picks.has(c.id)), ...sorted.filter((c) => !picks.has(c.id))],
-      picks: picks.size,
+      picks,
       color: rank.get(key)!,
     }
   })
 }
 
-function GroupHead({ g }: { g: Group }) {
+function GroupHead({ g, shown }: { g: Group; shown: number }) {
   // Name the group after its widest release: a season pack covers the episodes held with it.
   const first = g.rows.reduce((a, b) => ((b.itemIds?.length ?? 0) > (a.itemIds?.length ?? 0) ? b : a))
   const passthrough = g.key.startsWith('missing:')
@@ -189,7 +190,9 @@ function GroupHead({ g }: { g: Group }) {
           </span>
           <span className="group-name">
             <strong>{first.mediaTitle || '—'}</strong> {first.itemLabel}
-            <span className="sub">{g.rows.length} releases</span>
+            <span className="sub">
+              {shown < g.rows.length ? `${shown} of ${g.rows.length}` : g.rows.length} releases
+            </span>
           </span>
           <span className="group-due" title={factor}>
             {relative(due)}
@@ -690,29 +693,33 @@ export default function App() {
                     </tr>
                   </thead>
                   {rowsTab === 'queue' ? (
-                    groupRows(rows).map((g, i, all) =>
-                      g.color ? (
+                    groupRows(rows).map((g, i, all) => {
+                      if (!g.color) return <tbody key={g.key}>{row(g.rows[0])}</tbody>
+                      // With filters on, only the matching releases show. Collapsed, a group shows its
+                      // picks that match, or else its first matching release (without the top pick tag).
+                      const shown = g.rows.filter((c) => !c.filteredOut)
+                      const head = Math.max(1, shown.filter((c) => g.picks.has(c.id)).length)
+                      const open = expanded.has(g.key)
+                      return (
                         <Fragment key={g.key}>
                           {i > 0 && !all[i - 1].color && <Spacer />}
                           <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
-                            <GroupHead g={g} />
-                            {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) =>
-                              row(c, j < g.picks, j < g.picks ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
+                            <GroupHead g={g} shown={shown.length} />
+                            {(open ? shown : shown.slice(0, head)).map((c, j) =>
+                              row(c, g.picks.has(c.id), j < head ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
                             )}
-                            {g.rows.length > g.picks && (
+                            {shown.length > head && (
                               <GroupToggle
-                                open={expanded.has(g.key) && !collapsing.has(g.key)}
-                                hidden={g.rows.length - g.picks}
+                                open={open && !collapsing.has(g.key)}
+                                hidden={shown.length - head}
                                 onToggle={() => toggleGroup(g.key)}
                               />
                             )}
                           </tbody>
                           {i < all.length - 1 && <Spacer />}
                         </Fragment>
-                      ) : (
-                        <tbody key={g.key}>{row(g.rows[0])}</tbody>
-                      ),
-                    )
+                      )
+                    })
                   ) : (
                     <tbody>{rows.map((c) => row(c))}</tbody>
                   )}
