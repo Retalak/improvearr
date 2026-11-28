@@ -52,6 +52,7 @@ export interface Candidate {
   // The episodes a release won among those held with it, when not all of its own.
   ownedIds?: number[]
   ownedLabel?: string
+  unmatched?: boolean // matched nothing in the *arr; purged after 7 days
   itemLabel: string
   quality: string
   qualityRank: number
