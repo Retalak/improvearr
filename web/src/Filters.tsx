@@ -85,7 +85,7 @@ export default function Filters({
           <select value={value.unmatched} onChange={(e) => set({ unmatched: e.target.value as UnmatchedFilter })}>
             <option value="exclude">Hide</option>
             <option value="">Show</option>
-            <option value="only">Only these</option>
+            <option value="only">Only</option>
           </select>
         </label>
       )}
