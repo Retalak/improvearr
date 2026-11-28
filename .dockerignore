@@ -1,0 +1,9 @@
+.git
+.github
+bin
+web/node_modules
+internal/web/dist/app
+*.db
+*.db-*
+*.log
+config.yml
