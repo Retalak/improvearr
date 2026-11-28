@@ -203,3 +203,55 @@ sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err == nil {
 		}
 	}
 }
+
+func TestPackMinUpgradePercent(t *testing.T) {
+	load := func(s string) (*Config, error) {
+		p := filepath.Join(t.TempDir(), "c.yml")
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	cfg, err := load(`rules: {pack_min_upgrade_percent: 80}
+sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, rules: {pack_min_upgrade_percent: 100}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sonarr[0].Rules.PackMinUpgradePercent != 80 || cfg.Sonarr[1].Rules.PackMinUpgradePercent != 100 {
+		t.Fatalf("pack_min_upgrade_percent global/override: %+v %+v", cfg.Sonarr[0].Rules, cfg.Sonarr[1].Rules)
+	}
+	if cfg, err := load(`sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err != nil || cfg.Sonarr[0].Rules.PackMinUpgradePercent != 50 {
+		t.Fatalf("pack_min_upgrade_percent should default to 50: %v %+v", err, cfg)
+	}
+	for _, bad := range []string{"0", "-1", "101"} {
+		if _, err := load(`rules: {pack_min_upgrade_percent: ` + bad + `}
+sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err == nil {
+			t.Errorf("pack_min_upgrade_percent %s should fail", bad)
+		}
+	}
+}
+
+func TestFallbackDelay(t *testing.T) {
+	load := func(s string) (*Config, error) {
+		p := filepath.Join(t.TempDir(), "c.yml")
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	cfg, err := load(`sonarr:
+  - {name: a, url: http://a, api_key: k, mode: push}
+  - {name: b, url: http://b, api_key: k, mode: push, rules: {fallback_delay: 0}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sonarr[0].Rules.FallbackDelay.D() != 15*time.Minute || cfg.Sonarr[1].Rules.FallbackDelay != 0 {
+		t.Fatalf("fallback_delay default/override: %s %s", cfg.Sonarr[0].Rules.FallbackDelay.D(), cfg.Sonarr[1].Rules.FallbackDelay.D())
+	}
+	if _, err := load(`rules: {fallback_delay: -1m}
+sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err == nil {
+		t.Error("a negative fallback_delay should fail")
+	}
+}

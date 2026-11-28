@@ -131,13 +131,27 @@ rules:
   # delay_bypass_quality: Bluray-1080p
   # delay_bypass_format_score: 1000
 
+  # In import mode, releases beaten by a better one in the same hold stay held as fallbacks.
+  # When the release that beat them fails because of the download client (couldn't be added,
+  # disappeared, failed or hit download_timeout), wait this long before a fallback takes over
+  # its episodes. A failed or rejected import, or a manual reject, hands over at once.
+  # 0 = at once; default 15m.
+  # fallback_delay: 15m
+
   # Give up on held releases still blocked by the download schedule this long after their delay.
-  # Time spent waiting for the *arr's own queued download (see `missing`) doesn't count.
+  # Time spent waiting for the *arr's own queued download (see `missing`), or for another
+  # release of the same hold, doesn't count.
   max_hold: 72h
 
   # Require custom-format-only upgrades to gain at least this many points
   # (on top of the profile's own "minimum custom format score increment").
   min_format_score_gain: 0
+
+  # A season pack must be an upgrade for at least this share of its episodes (those
+  # with a file, or a first download in Sonarr's queue). Only the upgraded episodes
+  # are imported; the others keep their files. Import mode only: in push mode every
+  # episode must be an upgrade. 1 to 100 (100 = every episode); default 50.
+  # pack_min_upgrade_percent: 50
 
   # Time windows (end before start wraps past midnight).
   # schedule:

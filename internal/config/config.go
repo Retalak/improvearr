@@ -169,12 +169,22 @@ type Rules struct {
 	// DelayBypassFormatScore skips the delay for releases with at least this custom
 	// format score. nil = off. With DelayBypassQuality also set, a release must meet both.
 	DelayBypassFormatScore *int `yaml:"delay_bypass_format_score" json:"delay_bypass_format_score,omitempty"`
+	// FallbackDelay is how long a release held as a fallback waits, after the
+	// release that beat it failed or was rejected, before it takes over its
+	// episodes (import mode). 0 = at once.
+	FallbackDelay Duration `yaml:"fallback_delay" json:"fallback_delay"`
 	// MaxHold drops held candidates that still could not be pushed (schedule/playback)
 	// this long after their delay elapsed. 0 = keep forever.
 	MaxHold Duration `yaml:"max_hold" json:"max_hold"`
 	// MinFormatScoreGain requires a custom-format-only upgrade to beat the current
 	// file's score by at least this much (on top of the profile's minUpgradeFormatScore).
 	MinFormatScoreGain int `yaml:"min_format_score_gain" json:"min_format_score_gain"`
+	// PackMinUpgradePercent is the share of a season pack's episodes, among
+	// those with a file (or a first download in the *arr's queue), that it must
+	// be an upgrade for. The others are left as they are when it is imported.
+	// Import mode only: in push mode the *arr wants every episode upgraded.
+	// 1 to 100; 100 = every episode; default 50.
+	PackMinUpgradePercent int `yaml:"pack_min_upgrade_percent" json:"pack_min_upgrade_percent"`
 	// Schedule restricts when upgrades may start downloading and/or be imported. Empty = any time.
 	Schedule Schedule `yaml:"schedule" json:"schedule"`
 	// Playback configures the Tracearr "nobody is watching" gate. In import mode it is
@@ -291,9 +301,10 @@ func Parse(raw []byte, name string) (*Config, error) {
 		Database:     "improvearr.db",
 		TickInterval: Duration(30 * time.Second),
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
-		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1,
+		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1, PackMinUpgradePercent: 50,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
-			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep},
+			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep,
+			FallbackDelay: Duration(15 * time.Minute)},
 	}
 	if err := yaml.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
@@ -438,6 +449,12 @@ func (r Rules) Validate() error {
 	}
 	if r.DelayFactor < MinDelayFactor || r.DelayFactor > MaxDelayFactor {
 		return fmt.Errorf("delay_factor must be between %g and %g, got %g", MinDelayFactor, MaxDelayFactor, r.DelayFactor)
+	}
+	if r.FallbackDelay < 0 {
+		return fmt.Errorf("fallback_delay must not be negative, got %s", r.FallbackDelay.D())
+	}
+	if r.PackMinUpgradePercent < 1 || r.PackMinUpgradePercent > 100 {
+		return fmt.Errorf("pack_min_upgrade_percent must be between 1 and 100, got %d", r.PackMinUpgradePercent)
 	}
 	for _, p := range r.QualityProfiles {
 		if strings.TrimSpace(p) == "" {

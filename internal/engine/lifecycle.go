@@ -32,7 +32,7 @@ type importPlan struct {
 func (e *Engine) advance(ctx context.Context, c *store.Candidate, force bool) error {
 	inst, ok := e.Instance(c.Instance)
 	if !ok {
-		c.Status, c.Reason = store.StatusFailed, "instance no longer configured"
+		e.decide(c, store.StatusFailed, "instance no longer configured")
 		return e.store.Save(ctx, c)
 	}
 	switch c.Status {
@@ -55,7 +55,8 @@ func (e *Engine) advance(ctx context.Context, c *store.Candidate, force bool) er
 func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Candidate) error {
 	client := e.c().clients[c.DownloadClient]
 	if client == nil {
-		c.Status, c.Reason = store.StatusFailed, "download client "+c.DownloadClient+" no longer configured"
+		e.decide(c, store.StatusFailed, "download client "+c.DownloadClient+" no longer configured")
+		c.DownloadFailed = true
 		return e.store.Save(ctx, c)
 	}
 	item, err := client.Status(ctx, c.DownloadID)
@@ -66,9 +67,9 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	}
 	switch {
 	case item == nil:
-		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
+		return e.failDownload(ctx, inst, c, "removed from "+client.Name(), false)
 	case item.State == download.StateFailed && client.Protocol() != "torrent":
-		return e.fail(ctx, inst, c, "download failed: "+item.Message, true)
+		return e.failDownload(ctx, inst, c, "download failed: "+item.Message, true)
 	case item.State == download.StateCompleted:
 		c.Status, c.Progress, c.StageAt = store.StatusDownloaded, 1, e.now()
 		c.DownloadPath = client.MapPath(item.ContentPath, inst.Config.Name)
@@ -96,7 +97,7 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 			c.Reason += fmt.Sprintf("; past download_timeout (%s), kept by torrent_timeout_action", t)
 			return e.store.Save(ctx, c)
 		}
-		return e.fail(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
+		return e.failDownload(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
 	}
 	return e.store.Save(ctx, c)
 }
@@ -186,6 +187,9 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	}
 
 	plan := importPlan{Previous: map[int]int{}}
+	// The episodes this release won among the releases held with it; files for
+	// other episodes are left to the releases that won them.
+	owned := c.Owned()
 	files := map[int]*arr.MediaFile{}
 	for _, it := range preview {
 		name := it.Name
@@ -208,6 +212,10 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		itemIDs := it.ItemIDs()
 		if len(itemIDs) == 0 {
 			plan.Skipped = append(plan.Skipped, name+": no episodes matched")
+			continue
+		}
+		if !covers(owned, itemIDs) {
+			plan.Skipped = append(plan.Skipped, name+": left to a better release for that episode")
 			continue
 		}
 		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore}
@@ -275,7 +283,7 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		if c.Protocol == "usenet" {
 			e.removeDownload(ctx, c, true)
 		}
-		c.Status, c.Reason = store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; ")
+		e.decide(c, store.StatusRejected, "nothing to import: "+strings.Join(plan.Skipped, "; "))
 		e.act.Printf(activity.Info, "%s not imported: %s", describe(c), c.Reason)
 		return e.store.Save(ctx, c)
 	}
@@ -381,10 +389,24 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 		}
 		e.removeDownload(ctx, c, true)
 	}
-	c.Status, c.Reason = store.StatusFailed, reason
+	e.decide(c, store.StatusFailed, reason)
 	e.log.Warn("release failed", "instance", inst.Config.Name, "title", c.Title, "reason", reason)
 	e.act.Errorf("%s failed: %s", describe(c), reason)
 	return e.store.Save(ctx, c)
+}
+
+// failDownload is fail for a release that failed because of its download
+// client, which is what fallback_delay waits on.
+func (e *Engine) failDownload(ctx context.Context, inst *Instance, c *store.Candidate, reason string, block bool) error {
+	c.DownloadFailed = true
+	return e.fail(ctx, inst, c, reason, block)
+}
+
+// decide gives a candidate a final status, stamped with the engine's clock:
+// the fallback_delay of releases waiting on it runs from then.
+func (e *Engine) decide(c *store.Candidate, st store.Status, reason string) {
+	now := e.now()
+	c.Status, c.Reason, c.DecidedAt = st, reason, &now
 }
 
 func (e *Engine) removeDownload(ctx context.Context, c *store.Candidate, deleteData bool) {
