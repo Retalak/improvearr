@@ -154,6 +154,12 @@ tbody.group tr.group-toggle > td { padding: 0 6px 2px; text-align: right; }
 .group-toggle button:hover { background: color-mix(in srgb, var(--group) 18%, transparent); }
 .group-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
 .group-toggle svg.open { transform: rotate(180deg); }
+/* Expanding a group slides its extra releases in; collapsing fades them out before they go. */
+tbody.group tr.cand.extra { animation: row-in .16s cubic-bezier(.2, .8, .3, 1) both; }
+tbody.group tr.cand.extra.leaving { animation: row-out .11s ease-in both; pointer-events: none; }
+@keyframes row-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes row-out { to { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { tbody.group tr.cand.extra { animation: none; } }
 .tag.pick { background: var(--group); color: var(--bg); font-weight: 600; margin-right: 2px; }
 .tag.owned { background: transparent; color: var(--group, var(--accent)); border: 1px solid var(--group, var(--accent)); text-transform: none; margin-right: 2px; }
 @media (max-width: 700px) { .group-bar { flex-wrap: wrap; } .group-name .sub { display: block; margin-left: 0; } }
