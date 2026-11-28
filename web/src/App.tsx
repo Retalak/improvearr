@@ -150,6 +150,22 @@ function GroupHead({ g }: { g: Group }) {
   )
 }
 
+// Sits at the bottom of a group: shows or hides the releases behind the top pick.
+function GroupToggle({ open, hidden, onToggle }: { open: boolean; hidden: number; onToggle: () => void }) {
+  const label = open ? 'Show only the top pick' : `Show ${hidden} more release${hidden === 1 ? '' : 's'}`
+  return (
+    <tr className="group-toggle">
+      <td colSpan={8}>
+        <button type="button" onClick={onToggle} aria-expanded={open} aria-label={label} title={label}>
+          <svg viewBox="0 0 16 16" aria-hidden="true" className={open ? 'open' : undefined}>
+            <path d="M4 6l4 4 4-4" />
+          </svg>
+        </button>
+      </td>
+    </tr>
+  )
+}
+
 const Spacer = () => (
   <tbody className="group-gap" aria-hidden="true">
     <tr>
@@ -319,6 +335,14 @@ export default function App() {
   viewRef.current = view
   const [error, setError] = useState<string>()
   const [menuOpen, setMenuOpen] = useState(false)
+  // Queue groups start collapsed to their top pick; these are the ones opened.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const toggleGroup = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
   const current = tabs.find((t) => t.id === tab)!
 
   const load = useCallback(async () => {
@@ -545,7 +569,12 @@ export default function App() {
                       {i > 0 && !all[i - 1].color && <Spacer />}
                       <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
                         <GroupHead g={g} />
-                        {g.rows.map((c, j) => row(c, j === 0))}
+                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, 1)).map((c, j) => row(c, j === 0))}
+                        <GroupToggle
+                          open={expanded.has(g.key)}
+                          hidden={g.rows.length - 1}
+                          onToggle={() => toggleGroup(g.key)}
+                        />
                       </tbody>
                       {i < all.length - 1 && <Spacer />}
                     </Fragment>
