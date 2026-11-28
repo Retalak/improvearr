@@ -99,6 +99,9 @@ type Candidate struct {
 	// client: it could not be added, vanished, failed or timed out there.
 	// Fallbacks waiting on it take over only after fallback_delay.
 	DownloadFailed bool `json:"downloadFailed,omitempty"`
+	// Unmatched marks a release the *arr could not match to anything in its
+	// library. It is purged sooner than other decided releases.
+	Unmatched bool `json:"unmatched,omitempty"`
 }
 
 // Owned returns the items a release is to import: OwnedIDs, or all its items
@@ -153,6 +156,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	owned_label TEXT NOT NULL DEFAULT '',
 	inflight_wait INTEGER NOT NULL DEFAULT 0,
 	download_failed INTEGER NOT NULL DEFAULT 0,
+	unmatched INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -203,16 +207,19 @@ func Open(path string) (*Store, error) {
 
 // migrate adds columns introduced after a database was created.
 func migrate(db *sql.DB) error {
-	added := []struct{ table, name, def string }{
-		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0"},
-		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0"},
-		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0"},
-		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0"},
-		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0"},
-		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''"},
-		{"candidates", "owned_label", "TEXT NOT NULL DEFAULT ''"},
-		{"candidates", "inflight_wait", "INTEGER NOT NULL DEFAULT 0"},
-		{"candidates", "download_failed", "INTEGER NOT NULL DEFAULT 0"},
+	added := []struct{ table, name, def, backfill string }{
+		{"candidates", "manual", "INTEGER NOT NULL DEFAULT 0", ""},
+		{"upgrades", "repack", "INTEGER NOT NULL DEFAULT 0", ""},
+		{"candidates", "skip_delay", "INTEGER NOT NULL DEFAULT 0", ""},
+		{"candidates", "queue_wait", "INTEGER NOT NULL DEFAULT 0", ""},
+		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0", ""},
+		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''", ""},
+		{"candidates", "owned_label", "TEXT NOT NULL DEFAULT ''", ""},
+		{"candidates", "inflight_wait", "INTEGER NOT NULL DEFAULT 0", ""},
+		{"candidates", "download_failed", "INTEGER NOT NULL DEFAULT 0", ""},
+		// Only unmatched releases are stored without items.
+		{"candidates", "unmatched", "INTEGER NOT NULL DEFAULT 0",
+			`UPDATE candidates SET unmatched=1 WHERE item_ids IN ('null', '[]', '')`},
 	}
 	for _, col := range added {
 		var n int
@@ -222,6 +229,11 @@ func migrate(db *sql.DB) error {
 		if n == 0 {
 			if _, err := db.Exec(`ALTER TABLE ` + col.table + ` ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
 				return err
+			}
+			if col.backfill != "" {
+				if _, err := db.Exec(col.backfill); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -289,13 +301,13 @@ func (s *Store) Insert(ctx context.Context, c *Candidate) error {
 		INSERT INTO candidates (instance, group_key, source, title, download_url, magnet_url, protocol,
 			indexer, size, publish_date, media_title, item_ids, item_label, quality, quality_rank, revision,
 			format_score, current_label, status, reason, first_seen, hold_until, decided_at, stage_at, skip_delay,
-			delay_factor)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			delay_factor, unmatched)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(instance, title, indexer) DO NOTHING`,
 		c.Instance, c.GroupKey, c.Source, c.Title, c.DownloadURL, c.MagnetURL, c.Protocol,
 		c.Indexer, c.Size, unix(c.PublishDate), c.MediaTitle, string(ids), c.ItemLabel, c.Quality, c.QualityRank,
 		c.Revision, c.FormatScore, c.CurrentLabel, c.Status, c.Reason, unix(c.FirstSeen), unix(c.HoldUntil),
-		unixPtr(c.DecidedAt), unix(c.StageAt), c.SkipDelay, c.DelayFactor)
+		unixPtr(c.DecidedAt), unix(c.StageAt), c.SkipDelay, c.DelayFactor, c.Unmatched)
 	if err != nil {
 		return err
 	}
@@ -328,7 +340,7 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label, inflight_wait, download_failed`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label, inflight_wait, download_failed, unmatched`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -343,7 +355,7 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel, &wait, &c.DownloadFailed); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel, &wait, &c.DownloadFailed, &c.Unmatched); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
@@ -637,16 +649,17 @@ func (s *Store) Blocked(ctx context.Context, instance, title string) (string, bo
 }
 
 // PurgeDecided deletes candidates in a final status that were decided before
-// cutoff, and returns how many were removed. Upgrades (imported or pushed) are
+// cutoff, or before unmatchedCutoff for unmatched releases, and returns how
+// many were removed. Upgrades (imported or pushed) are
 // never removed here: they stay until their media leaves the library (see
 // Upgraded and DeleteUpgraded).
-func (s *Store) PurgeDecided(ctx context.Context, cutoff time.Time) (int64, error) {
+func (s *Store) PurgeDecided(ctx context.Context, cutoff, unmatchedCutoff time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM candidates
 		WHERE status NOT IN (?,?,?,?,?,?)
-		AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < ?
+		AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < CASE WHEN unmatched=1 THEN ? ELSE ? END
 		AND id NOT IN (SELECT candidate_id FROM upgrades)`,
 		StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting, StatusImported, StatusPushed,
-		unix(cutoff))
+		unix(unmatchedCutoff), unix(cutoff))
 	if err != nil {
 		return 0, err
 	}
