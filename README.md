@@ -349,7 +349,7 @@ The image runs as user and group `1000`, not root. The config folder must be wri
 sudo chown -R 1000:1000 ./config
 ```
 
-This includes upgrading from an image that ran as root, whose files belong to root. Until you change their owner, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
+If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
 
 ### Development
 

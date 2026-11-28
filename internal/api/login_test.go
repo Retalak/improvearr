@@ -135,7 +135,7 @@ func TestLoginSetsSessionCookie(t *testing.T) {
 		t.Errorf("asset with session = %d", rec.Code)
 	}
 	// The cookie doesn't stand in for the API key.
-	if rec := getWith(h, "/api/v1/config", c); rec.Code != 401 {
+	if rec := getWith(h, "/api/v1/settings/apikey", c); rec.Code != 401 {
 		t.Errorf("API with only a session = %d, want 401", rec.Code)
 	}
 

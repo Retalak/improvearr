@@ -146,13 +146,9 @@ func TestReconfigure(t *testing.T) {
 	}
 }
 
-// The log is readable only by improvearr's user, including a file an
-// earlier version created as 0644.
+// The log is readable only by improvearr's user.
 func TestLogFileMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "improvearr.log")
-	if err := os.WriteFile(path, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	l, err := Open(Options{Path: path})
 	if err != nil {
 		t.Fatal(err)

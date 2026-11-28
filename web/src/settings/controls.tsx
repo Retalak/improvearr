@@ -13,7 +13,7 @@ export function Help({ children }: { children: ReactNode }) {
   )
 }
 
-export const RestartTag = () => (
+const RestartTag = () => (
   <span className="tag restart" title="Takes effect after improvearr restarts">
     restart
   </span>
@@ -288,7 +288,7 @@ export function EyeIcon({ off }: { off?: boolean }) {
   )
 }
 
-export function CopyIcon() {
+function CopyIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="icon">
       <rect x="9" y="9" width="11" height="11" rx="2" />
@@ -360,7 +360,7 @@ export function TagsInput({
 
 // copyText copies to the clipboard, falling back to execCommand where the
 // Clipboard API is unavailable (plain http on a LAN address).
-export async function copyText(s: string) {
+async function copyText(s: string) {
   try {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(s)
