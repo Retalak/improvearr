@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -104,7 +105,7 @@ func mergeGroups(ctx context.Context, tx *sql.Tx, into string, others []string) 
 	var f float64
 	err := tx.QueryRowContext(ctx, `SELECT hold_until, delay_factor FROM candidates
 		WHERE group_key=? AND status=? AND skip_delay=0 ORDER BY hold_until LIMIT 1`, into, StatusHeld).Scan(&t, &f)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -199,7 +200,7 @@ func (s *Store) GroupInFlight(ctx context.Context, groupKey string) ([]Candidate
 // dueBy set, only releases whose hold ended by then are superseded; those
 // still waiting out their delay stay held, to be re-checked against the
 // library once the winner is done.
-func (s *Store) SupersedeCovered(ctx context.Context, groupKey string, winner int64, itemIDs []int, dueBy *time.Time) error {
+func (s *Store) SupersedeCovered(ctx context.Context, groupKey string, winner int64, itemIDs []int, dueBy *time.Time, reason string) error {
 	held, err := s.Held(ctx, groupKey)
 	if err != nil {
 		return err
@@ -217,6 +218,18 @@ func (s *Store) SupersedeCovered(ctx context.Context, groupKey string, winner in
 		return nil
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=? WHERE status=? AND id IN (`+
-		placeholders(len(ids))+`)`, append([]any{StatusSuperseded, "a better release was chosen", unix(time.Now()), StatusHeld}, ids...)...)
+		placeholders(len(ids))+`)`, append([]any{StatusSuperseded, reason, unix(time.Now()), StatusHeld}, ids...)...)
 	return err
+}
+
+// RecentlyPushed returns the title of a release of the group pushed to the
+// *arr since then, if there is one.
+func (s *Store) RecentlyPushed(ctx context.Context, groupKey string, since time.Time) (string, bool, error) {
+	var title string
+	err := s.db.QueryRowContext(ctx, `SELECT title FROM candidates WHERE group_key=? AND status=? AND decided_at>=?
+		ORDER BY decided_at DESC LIMIT 1`, groupKey, StatusPushed, unix(since)).Scan(&title)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return title, err == nil, err
 }

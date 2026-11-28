@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/store"
 )
@@ -63,8 +64,8 @@ func TestClusterBetterEpisodeAndPackSplitEpisodes(t *testing.T) {
 	if got := h.downloads(); !slices.Equal(got, []string{pack1080, ep.Title}) {
 		t.Fatalf("both should download, got %v", got)
 	}
-	if got := h.get(t, pack.ID); !slices.Equal(got.OwnedIDs, []int{21, 22, 24}) {
-		t.Fatalf("pack should own every episode but E03, got %v", got.OwnedIDs)
+	if got := h.get(t, pack.ID); !slices.Equal(got.OwnedIDs, []int{21, 22, 24}) || got.OwnedLabel != "S02E01–E02, S02E04" {
+		t.Fatalf("pack should own every episode but E03, got %v %q", got.OwnedIDs, got.OwnedLabel)
 	}
 	if got := h.get(t, ep.ID); !slices.Equal(got.OwnedIDs, []int{23}) {
 		t.Fatalf("episode should own E03, got %v", got.OwnedIDs)
@@ -190,7 +191,7 @@ func TestClusterDryRun(t *testing.T) {
 	want := map[int64]string{
 		e1.ID:      "dry run: would download via qbit",
 		e4.ID:      "dry run: would download via qbit",
-		pack.ID:    "dry run: would download via qbit for 2 of its 4 episodes",
+		pack.ID:    "dry run: would download via qbit for S02E02–E03 (2 of its 4 episodes)",
 		e1worse.ID: "dry run: a better release was chosen: " + e1.Title,
 	}
 	for id, w := range want {
@@ -296,5 +297,116 @@ func TestOwnedDefaultsToAllItems(t *testing.T) {
 	c.OwnedIDs = []int{2}
 	if !slices.Equal(c.Owned(), []int{2}) {
 		t.Fatal(c.Owned())
+	}
+}
+
+func (f *fakePackSonarr) setQueue(ep int, title string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if title == "" {
+		delete(f.queue, ep)
+	} else {
+		f.queue[ep] = title
+	}
+}
+
+// In push mode a release is pushed whole: on a tie the pack goes and covers
+// the episode, which is superseded naming it.
+func TestPushClusterPackWinsTie(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "push", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	ep := h.submit(t, "Show.S02E01.1080p.WEB-DL")
+	pack := h.submit(t, pack1080)
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if !slices.Equal(h.sonarr.pushed, []string{pack1080}) {
+		t.Fatalf("only the pack should be pushed, got %v", h.sonarr.pushed)
+	}
+	if got := h.get(t, ep.ID); got.Status != store.StatusSuperseded || got.Reason != "a better release was chosen: "+pack.Title {
+		t.Fatalf("episode: %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// A better single episode is pushed first; the pack waits until Sonarr's
+// download of it is gone from the queue, then is re-checked. A pushed pack
+// must upgrade every episode, so it is dropped once E03 is better.
+func TestPushClusterBetterEpisodeFirst(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "push", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	pack := h.submit(t, pack1080)
+	ep := h.submit(t, "Show.S02E03.1080p.WEB-DL.GOOD")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if !slices.Equal(h.sonarr.pushed, []string{ep.Title}) {
+		t.Fatalf("the better episode should be pushed first, got %v", h.sonarr.pushed)
+	}
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "still downloading "+ep.Title) {
+		t.Fatalf("pack should wait for the push: %s (%s)", got.Status, got.Reason)
+	}
+
+	// Sonarr hasn't shown the grab in its queue yet: keep waiting.
+	*h.now = h.now.Add(time.Minute)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "picking up "+ep.Title) {
+		t.Fatalf("pack should wait for Sonarr to pick the push up: %s (%s)", got.Status, got.Reason)
+	}
+	h.sonarr.setQueue(23, ep.Title)
+	*h.now = h.now.Add(5 * time.Minute)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "still downloading "+ep.Title) {
+		t.Fatalf("pack should wait while Sonarr downloads: %s (%s)", got.Status, got.Reason)
+	}
+
+	// Sonarr imported E03.
+	h.sonarr.setQueue(23, "")
+	h.sonarr.setQuality(23, "WEBDL-1080p")
+	*h.now = h.now.Add(10 * time.Minute)
+	h.e.Tick(ctx)
+	if got := h.get(t, pack.ID); got.Status != store.StatusRejected || !strings.Contains(got.Reason, "no longer an upgrade: S02E03") {
+		t.Fatalf("pack should be dropped: %s (%s)", got.Status, got.Reason)
+	}
+	if len(h.sonarr.pushed) != 1 {
+		t.Fatalf("pushed %v", h.sonarr.pushed)
+	}
+}
+
+// Releases that are each the best for their episodes and share none are pushed together.
+func TestPushClusterDisjointBest(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "push", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	e1 := h.submit(t, "Show.S02E01.1080p.WEB-DL.GOOD")
+	h.submit(t, pack1080)
+	e4 := h.submit(t, "Show.S02E04.1080p.WEB-DL.GOOD")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	got := slices.Clone(h.sonarr.pushed)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{e1.Title, e4.Title}) {
+		t.Fatalf("both episodes should be pushed, got %v", got)
+	}
+}
+
+func TestPushOrder(t *testing.T) {
+	c := func(id int64, rank, score int, items ...int) store.Candidate {
+		return store.Candidate{ID: id, QualityRank: rank, FormatScore: score, ItemIDs: items}
+	}
+	// Held order: best first, wider first on a tie.
+	held := []store.Candidate{c(1, 3, 50, 23), c(2, 3, 0, 21, 22, 23, 24), c(3, 3, 0, 21), c(4, 1, 0, 24)}
+	var ids []int64
+	for _, o := range pushOrder(held) {
+		ids = append(ids, o.ID)
+	}
+	if !slices.Equal(ids, []int64{1, 3, 2, 4}) {
+		t.Fatalf("order %v: E03 and E01 are best for theirs; the pack and E04 aren't", ids)
+	}
+}
+
+func TestEpisodesLabel(t *testing.T) {
+	var items []arr.MediaItem
+	for _, e := range []struct{ id, s, e int }{{1, 1, 9}, {2, 2, 1}, {3, 2, 2}, {4, 2, 3}, {5, 2, 5}, {6, 2, 6}, {7, 3, 1}} {
+		items = append(items, arr.MediaItem{ID: e.id, Season: e.s, Episode: e.e})
+	}
+	if got := episodesLabel(items, []int{7, 2, 3, 4, 6, 1}); got != "S01E09, S02E01–E03, S02E06, S03E01" {
+		t.Fatal(got)
 	}
 }
