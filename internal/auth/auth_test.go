@@ -31,13 +31,13 @@ func TestLifecycle(t *testing.T) {
 	if m.Mode() != Unset || m.Check("", "") || m.Secret() != "" {
 		t.Fatal("a new database has a login")
 	}
-	if err := m.Set(ctx, "Admin", "pw"); err != nil {
+	if err := m.Set(ctx, "Admin", "password"); err != nil {
 		t.Fatal(err)
 	}
 	if h := st[hashKey]; !strings.HasPrefix(h, "$2a$") || strings.Contains(h, "Admin") {
 		t.Errorf("saved %q, want a bcrypt hash without the username", h)
 	}
-	if !m.Check("Admin", "pw") || m.Check("admin", "pw") || m.Check("Admin", "pW") || m.Check("Admin", "") {
+	if !m.Check("Admin", "password") || m.Check("admin", "password") || m.Check("Admin", "passworD") || m.Check("Admin", "") {
 		t.Error("Check is wrong")
 	}
 
@@ -46,19 +46,19 @@ func TestLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m2.Mode() != Enabled || !m2.Check("Admin", "pw") || m2.Secret() != m.Secret() {
+	if m2.Mode() != Enabled || !m2.Check("Admin", "password") || m2.Secret() != m.Secret() {
 		t.Error("login not loaded")
 	}
 
 	secret := m.Secret()
-	if err := m.Set(ctx, "Admin", "pw"); err != nil || m.Secret() == secret {
+	if err := m.Set(ctx, "Admin", "password"); err != nil || m.Secret() == secret {
 		t.Error("setting the login again keeps the same secret, so sessions would survive it")
 	}
 
 	if err := m.Disable(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if m.Mode() != Disabled || m.Check("Admin", "pw") || m.Secret() != "" {
+	if m.Mode() != Disabled || m.Check("Admin", "password") || m.Secret() != "" {
 		t.Error("disabled login still checks")
 	}
 	if m3, _ := Load(ctx, st); m3.Mode() != Disabled {
@@ -93,9 +93,14 @@ func TestBrokenHashAsksForNewLogin(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	for _, c := range [][2]string{{"", "p"}, {" ", "p"}, {" u", "p"}, {"u", ""}} {
+	for _, c := range [][2]string{{"", "p"}, {" ", "p"}, {" u", "p"}, {"u", ""}, {"u", "1234567"}, {"u", "ééééééé"}} {
 		if Validate(c[0], c[1]) == nil {
 			t.Errorf("%q/%q accepted", c[0], c[1])
+		}
+	}
+	for _, pass := range []string{"12345678", "éééééééé"} {
+		if err := Validate("u", pass); err != nil {
+			t.Errorf("%q refused: %v", pass, err)
 		}
 	}
 }

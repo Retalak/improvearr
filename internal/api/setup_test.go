@@ -24,7 +24,7 @@ func TestSetupPageUntilLoginChosen(t *testing.T) {
 	for _, path := range []string{"/", "/logs", "/logo.svg"} {
 		rec := getWith(h, path)
 		body := rec.Body.String()
-		if rec.Code != 401 || !strings.Contains(body, "Set up a login") || !strings.Contains(body, "Continue without a login") ||
+		if rec.Code != 401 || !strings.Contains(body, "Set up a login") || !strings.Contains(body, "Continue without a login") || !strings.Contains(body, `<details class="skip">`) ||
 			strings.Contains(body, "apiKey") || strings.Contains(body, "<svg/>") {
 			t.Errorf("GET %s = %d %q, want only the setup page", path, rec.Code, body)
 		}
@@ -40,16 +40,20 @@ func TestSetupPageUntilLoginChosen(t *testing.T) {
 
 func TestSetupCreatesLogin(t *testing.T) {
 	s, h := newAuthServer(t, "")
-	form := url.Values{"action": {"create"}, "username": {"me"}, "password": {"pw"}, "confirm": {"other"}, "next": {"/logs"}}
+	form := url.Values{"action": {"create"}, "username": {"me"}, "password": {"password"}, "confirm": {"other"}, "next": {"/logs"}}
 	if rec := postForm(h, "/setup", form); rec.Code != 401 || !strings.Contains(rec.Body.String(), "don&#39;t match") {
 		t.Fatalf("mismatched passwords = %d %q", rec.Code, rec.Body.String())
 	}
-	form.Set("confirm", "pw")
+	short := url.Values{"action": {"create"}, "username": {"me"}, "password": {"short"}, "confirm": {"short"}}
+	if rec := postForm(h, "/setup", short); rec.Code != 401 || !strings.Contains(rec.Body.String(), "at least 8 characters") || s.login.Mode() != auth.Unset {
+		t.Fatalf("short password = %d %q", rec.Code, rec.Body.String())
+	}
+	form.Set("confirm", "password")
 	rec := postForm(h, "/setup", form)
 	if rec.Code != 303 || rec.Header().Get("Location") != "/logs" {
 		t.Fatalf("setup = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if s.login.Mode() != auth.Enabled || !s.login.Check("me", "pw") || s.login.Check("me", "px") || s.login.Check("Me", "pw") {
+	if s.login.Mode() != auth.Enabled || !s.login.Check("me", "password") || s.login.Check("me", "passwore") || s.login.Check("Me", "password") {
 		t.Fatal("login not saved")
 	}
 	// Signed in straight away.
@@ -59,7 +63,7 @@ func TestSetupCreatesLogin(t *testing.T) {
 	// The setup form can't replace a login once there is one.
 	form.Set("username", "attacker")
 	postForm(h, "/setup", form)
-	if s.login.Check("attacker", "pw") {
+	if s.login.Check("attacker", "password") {
 		t.Error("setup form replaced an existing login")
 	}
 	if rec := getWith(h, "/"); !strings.Contains(rec.Body.String(), `action="/login"`) {
@@ -69,7 +73,8 @@ func TestSetupCreatesLogin(t *testing.T) {
 
 func TestSetupWithoutLogin(t *testing.T) {
 	s, h := newAuthServer(t, "")
-	if rec := postForm(h, "/setup", url.Values{"action": {"skip"}}); rec.Code != 401 || s.login.Mode() != auth.Unset {
+	if rec := postForm(h, "/setup", url.Values{"action": {"skip"}}); rec.Code != 401 || s.login.Mode() != auth.Unset ||
+		!strings.Contains(rec.Body.String(), `<details class="skip" open>`) {
 		t.Fatalf("skip without acknowledging = %d, mode %s", rec.Code, s.login.Mode())
 	}
 	if rec := postForm(h, "/setup", url.Values{"action": {"skip"}, "ack": {"on"}}); rec.Code != 303 || s.login.Mode() != auth.Disabled {
@@ -94,18 +99,18 @@ func TestSettingsLoginAPI(t *testing.T) {
 	if rec := loginAPI(h, "GET", "/api/v1/settings/login", nil); !strings.Contains(rec.Body.String(), `"enabled"`) {
 		t.Errorf("GET login = %q", rec.Body.String())
 	}
-	change := map[string]string{"current_username": "admin", "current_password": "wrong", "username": "new", "password": "pw2"}
-	if rec := loginAPI(h, "PUT", "/api/v1/settings/login", change); rec.Code != 403 || s.login.Check("new", "pw2") {
+	change := map[string]string{"current_username": "admin", "current_password": "wrong", "username": "new", "password": "password2"}
+	if rec := loginAPI(h, "PUT", "/api/v1/settings/login", change); rec.Code != 403 || s.login.Check("new", "password2") {
 		t.Fatalf("change with a wrong current password = %d", rec.Code)
 	}
-	change["current_password"] = "secret"
+	change["current_password"] = "secret12"
 	change["password"] = ""
 	if rec := loginAPI(h, "PUT", "/api/v1/settings/login", change); rec.Code != 400 {
 		t.Fatalf("empty new password = %d", rec.Code)
 	}
-	change["password"] = "pw2"
+	change["password"] = "password2"
 	rec := loginAPI(h, "PUT", "/api/v1/settings/login", change)
-	if rec.Code != 200 || !s.login.Check("new", "pw2") || s.login.Check("admin", "secret") {
+	if rec.Code != 200 || !s.login.Check("new", "password2") || s.login.Check("admin", "secret12") {
 		t.Fatalf("change = %d %q", rec.Code, rec.Body.String())
 	}
 	// The browser that made the change stays signed in.
@@ -117,12 +122,12 @@ func TestSettingsLoginAPI(t *testing.T) {
 	if rec := loginAPI(h, "POST", "/api/v1/settings/login/disable", off); rec.Code != 403 || s.login.Mode() != auth.Enabled {
 		t.Fatalf("disable with a wrong password = %d", rec.Code)
 	}
-	off["current_password"] = "pw2"
+	off["current_password"] = "password2"
 	if rec := loginAPI(h, "POST", "/api/v1/settings/login/disable", off); rec.Code != 200 || s.login.Mode() != auth.Disabled {
 		t.Fatalf("disable = %d", rec.Code)
 	}
 	// Setting one up again needs no current login.
-	if rec := loginAPI(h, "PUT", "/api/v1/settings/login", map[string]string{"username": "a", "password": "b"}); rec.Code != 200 || !s.login.Check("a", "b") {
+	if rec := loginAPI(h, "PUT", "/api/v1/settings/login", map[string]string{"username": "a", "password": "bbbbbbbb"}); rec.Code != 200 || !s.login.Check("a", "bbbbbbbb") {
 		t.Fatalf("set up again = %d", rec.Code)
 	}
 }
@@ -132,7 +137,7 @@ func TestBasicAuthUsesLogin(t *testing.T) {
 	for _, tc := range []struct {
 		user, pass string
 		want       int
-	}{{"admin", "secret", 200}, {"admin", "secret", 200}, {"admin", "wrong", 401}, {"other", "secret", 401}} {
+	}{{"admin", "secret12", 200}, {"admin", "secret12", 200}, {"admin", "wrong", 401}, {"other", "secret12", 401}} {
 		req := httptest.NewRequest("GET", "/api/v1/config", nil)
 		req.SetBasicAuth(tc.user, tc.pass)
 		rec := httptest.NewRecorder()

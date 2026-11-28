@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html"
 	"net/http"
+	"strconv"
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/auth"
@@ -24,27 +25,38 @@ const noLoginWarning = `Without a login, anyone who can reach improvearr can use
 	`Only do this if improvearr is protected another way, such as a reverse proxy that asks for its own login, ` +
 	`or a network that only you can reach.`
 
-// setupPage writes the form that sets up the login.
-func (s *Server) setupPage(w http.ResponseWriter, srv config.Server, next, msg string) {
+// setupPage writes the form that sets up the login. The option to go on
+// without one is folded away behind a button (a <details>, as the page has
+// no scripts); skipOpen unfolds it, for an error from that form.
+func (s *Server) setupPage(w http.ResponseWriter, srv config.Server, next, msg string, skipOpen bool) {
+	minLen := strconv.Itoa(auth.MinPasswordLength)
+	open, createErr, skipErr := "", errorHTML(msg), ""
+	if skipOpen {
+		open, createErr, skipErr = " open", "", errorHTML(msg)
+	}
 	action := html.EscapeString(srv.URLBase + "/setup")
 	nextField := `<input type="hidden" name="next" value="` + html.EscapeString(next) + `">`
 	body := `<form method="post" action="` + action + `">
 <h1>improve<span>arr</span></h1>
 <h2>Set up a login</h2>
-<p>Choose a username and password for improvearr. They are stored in its database as a hash, never as they are.</p>` + errorHTML(msg) + `
+<p>Choose a username and password for improvearr. They are stored in its database as a hash, never as they are.</p>` + createErr + `
 <label>Username<input name="username" autocomplete="username" required></label>
-<label>Password<input name="password" type="password" autocomplete="new-password" required></label>
-<label>Repeat password<input name="confirm" type="password" autocomplete="new-password" required></label>
+<label>Password<input name="password" type="password" autocomplete="new-password" minlength="` + minLen + `" required></label>
+<label>Repeat password<input name="confirm" type="password" autocomplete="new-password" minlength="` + minLen + `" required></label>
+<p class="hint">At least ` + minLen + ` characters.</p>
 <input type="hidden" name="action" value="create">` + nextField + `
 <button type="submit">Save and sign in</button>
 </form>
+<details class="skip"` + open + `>
+<summary>Continue without a login</summary>
 <form method="post" action="` + action + `">
 <h2>Continue without a login</h2>
-<p class="warn">` + html.EscapeString(noLoginWarning) + `</p>
+<p class="warn">` + html.EscapeString(noLoginWarning) + `</p>` + skipErr + `
 <label class="check"><input type="checkbox" name="ack" required>I understand the risk. improvearr is protected another way.</label>
 <input type="hidden" name="action" value="skip">` + nextField + `
 <button type="submit" class="danger">Continue without a login</button>
-</form>`
+</form>
+</details>`
 	writeAuthPage(w, http.StatusUnauthorized, "set up a login", body)
 }
 
@@ -60,11 +72,11 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 	case "create":
 		u, p := r.PostFormValue("username"), r.PostFormValue("password")
 		if p != r.PostFormValue("confirm") {
-			s.setupPage(w, srv, next, "The passwords don't match.")
+			s.setupPage(w, srv, next, "The passwords don't match.", false)
 			return
 		}
 		if err := s.login.Set(r.Context(), u, p); err != nil {
-			s.setupPage(w, srv, next, capitalize(err.Error())+".")
+			s.setupPage(w, srv, next, capitalize(err.Error())+".", false)
 			return
 		}
 		s.log.Info("UI login set up", "remote", r.RemoteAddr)
@@ -72,16 +84,16 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 		s.startSession(w, r)
 	case "skip":
 		if r.PostFormValue("ack") == "" {
-			s.setupPage(w, srv, next, "Tick the box to confirm that improvearr is protected another way.")
+			s.setupPage(w, srv, next, "Tick the box to confirm that improvearr is protected another way.", true)
 			return
 		}
 		if err := s.login.Disable(r.Context()); err != nil {
-			s.setupPage(w, srv, next, err.Error())
+			s.setupPage(w, srv, next, err.Error(), true)
 			return
 		}
 		s.logNoLogin(r)
 	default:
-		s.setupPage(w, srv, next, "")
+		s.setupPage(w, srv, next, "", false)
 		return
 	}
 	http.Redirect(w, r, srv.URLBase+next, http.StatusSeeOther)

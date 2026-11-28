@@ -57,7 +57,7 @@ func newAuthServer(t *testing.T, base string) (*Server, http.Handler) {
 func newLoginServer(t *testing.T, base string) (*Server, http.Handler) {
 	t.Helper()
 	s, h := newAuthServer(t, base)
-	if err := s.login.Set(context.Background(), "admin", "secret"); err != nil {
+	if err := s.login.Set(context.Background(), "admin", "secret12"); err != nil {
 		t.Fatal(err)
 	}
 	return s, h
@@ -119,7 +119,7 @@ func TestLoginSetsSessionCookie(t *testing.T) {
 		t.Fatalf("bad password = %d %v", rec.Code, rec.Result().Cookies())
 	}
 
-	rec := postLogin(h, "/login", "admin", "secret", "/logs?x=1")
+	rec := postLogin(h, "/login", "admin", "secret12", "/logs?x=1")
 	if rec.Code != 303 || rec.Header().Get("Location") != "/logs?x=1" {
 		t.Fatalf("login = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -157,7 +157,7 @@ func TestLoginSetsSessionCookie(t *testing.T) {
 func TestLoginDoesNotRedirectOffSite(t *testing.T) {
 	_, h := newLoginServer(t, "")
 	for _, next := range []string{"https://evil.example/", "//evil.example/", `/\evil.example`, "x"} {
-		if rec := postLogin(h, "/login", "admin", "secret", next); rec.Header().Get("Location") != "/" {
+		if rec := postLogin(h, "/login", "admin", "secret12", next); rec.Header().Get("Location") != "/" {
 			t.Errorf("next %q redirected to %q", next, rec.Header().Get("Location"))
 		}
 	}
@@ -165,14 +165,14 @@ func TestLoginDoesNotRedirectOffSite(t *testing.T) {
 
 func TestSessionEndsWhenCredentialsChange(t *testing.T) {
 	s, h := newLoginServer(t, "")
-	c := sessionFrom(t, postLogin(h, "/login", "admin", "secret", "/"))
-	if err := s.login.Set(context.Background(), "admin", "changed"); err != nil {
+	c := sessionFrom(t, postLogin(h, "/login", "admin", "secret12", "/"))
+	if err := s.login.Set(context.Background(), "admin", "changed1"); err != nil {
 		t.Fatal(err)
 	}
 	if rec := getWith(h, "/", c); rec.Code != 401 {
 		t.Errorf("session after password change = %d, want 401", rec.Code)
 	}
-	c = sessionFrom(t, postLogin(h, "/login", "admin", "changed", "/"))
+	c = sessionFrom(t, postLogin(h, "/login", "admin", "changed1", "/"))
 	cfg := *s.cfg.Load()
 	cfg.Server.APIKey = "other"
 	s.SetConfig(&cfg)
@@ -196,7 +196,7 @@ func TestLoginUnderURLBase(t *testing.T) {
 	if rec := getWith(h, "/improvearr/"); rec.Code != 401 || !strings.Contains(rec.Body.String(), `action="/improvearr/login"`) {
 		t.Fatalf("login form under base = %d %q", rec.Code, rec.Body.String())
 	}
-	rec := postLogin(h, "/improvearr/login", "admin", "secret", "/logs")
+	rec := postLogin(h, "/improvearr/login", "admin", "secret12", "/logs")
 	if rec.Code != 303 || rec.Header().Get("Location") != "/improvearr/logs" {
 		t.Fatalf("login under base = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -213,7 +213,7 @@ func TestLoginUnderURLBase(t *testing.T) {
 func TestUIAcceptsUnpromptedBasicAuth(t *testing.T) {
 	_, h := newLoginServer(t, "")
 	req := httptest.NewRequest("GET", "/", nil)
-	req.SetBasicAuth("admin", "secret")
+	req.SetBasicAuth("admin", "secret12")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
