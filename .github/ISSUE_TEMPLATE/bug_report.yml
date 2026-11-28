@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in improvearr doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please remove API keys, passwords and private host names from anything you paste.
+        Security problems go to the [Security tab](https://github.com/Retalak/improvearr/security/advisories/new), not here.
+  - type: input
+    id: version
+    attributes:
+      label: improvearr version
+      description: "`improvearr --version`, or the version at the bottom of the web UI's sidebar."
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run improvearr?
+      options:
+        - Docker image (ghcr.io/retalak/improvearr)
+        - Release binary
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: arrs
+    attributes:
+      label: Other apps and their versions
+      description: Sonarr, Radarr, Prowlarr, autobrr, Tracearr, qBittorrent, SABnzbd: the ones involved.
+      placeholder: "Sonarr 4.0.x, qBittorrent 5.1.x"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Import mode (default)
+        - Push mode
+        - Not sure / not relevant
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config
+      description: The parts of config.yml involved (rules, the instance, the download client), secrets removed.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: improvearr's log output and/or the activity log (Logs tab) around the problem.
+      render: text

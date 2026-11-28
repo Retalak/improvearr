@@ -7,3 +7,4 @@ internal/web/dist/app
 *.db-*
 *.log
 config.yml
+dist

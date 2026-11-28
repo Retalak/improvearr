@@ -1,6 +1,9 @@
 services:
   improvearr:
-    build: .
+    # :latest follows stable releases. Pin a version (e.g. :0.1.0) to upgrade
+    # only when you choose, or use :edge for the latest build from main.
+    image: ghcr.io/retalak/improvearr:latest
+    # To build from source instead, replace image: with build: . (from a clone).
     container_name: improvearr
     restart: unless-stopped
     ports:
