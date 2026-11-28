@@ -71,23 +71,39 @@ function when(c: Candidate) {
   }
 }
 
-// Held releases for the same item(s) share one delay timer on the backend (the
-// group key); when it runs out the best of them is grabbed and the rest are
-// superseded. The queue draws each such group inside a colored outline.
+// Held and in-flight releases that share an item (a season pack and episodes
+// from it, say) share one delay timer on the backend (the group key). When it
+// runs out the best of them is grabbed first; releases it covers are
+// superseded, and the rest are grabbed too unless they share an item with one
+// already on its way. The queue draws each such group inside a colored outline.
 // Muted hues that sit with the theme. No reds or oranges: those mean trouble elsewhere in the UI.
 const groupColors = ['#7d9cc9', '#9a8cc9', '#74b08a', '#6fa8c4', '#ad92b8', '#86ad7e']
 
 interface Group {
   key: string
-  rows: Candidate[]
+  rows: Candidate[] // the picks first
+  picks: number // how many of rows are picks
   color: string
 }
 
-// The order the engine tries a group's releases in (store.Held): the first is grabbed.
+// The releases of a group that win at least one episode: each episode goes to
+// the best release covering it, as the engine shares a group's episodes out.
+// The engine also checks that a release is still an upgrade for the episodes
+// it wins (and a pack's share of them), so this is a preview of its choice.
+function pickIds(sorted: Candidate[]): Set<number> {
+  const owner = new Map<number, number>()
+  for (const c of sorted) for (const id of c.itemIds ?? []) if (!owner.has(id)) owner.set(id, c.id)
+  const picks = new Set(owner.values())
+  if (picks.size === 0 && sorted.length) picks.add(sorted[0].id)
+  return picks
+}
+
+// The order the engine tries a group's releases in (store.Held). On a tie, the release covering more items wins.
 const byPick = (a: Candidate, b: Candidate) =>
   b.qualityRank - a.qualityRank ||
   b.formatScore - a.formatScore ||
   b.revision - a.revision ||
+  (b.itemIds?.length ?? 0) - (a.itemIds?.length ?? 0) ||
   a.firstSeen.localeCompare(b.firstSeen)
 
 function groupRows(rows: Candidate[]): Group[] {
@@ -106,13 +122,22 @@ function groupRows(rows: Candidate[]): Group[] {
       .sort((a, b) => a.oldest - b.oldest)
       .map((g, i) => [g.key, groupColors[i % groupColors.length]]),
   )
-  return groups.map(({ key, rows: rs }) =>
-    rs.length < 2 ? { key, rows: rs, color: '' } : { key, rows: [...rs].sort(byPick), color: rank.get(key)! },
-  )
+  return groups.map(({ key, rows: rs }) => {
+    if (rs.length < 2) return { key, rows: rs, picks: 1, color: '' }
+    const sorted = [...rs].sort(byPick)
+    const picks = pickIds(sorted)
+    return {
+      key,
+      rows: [...sorted.filter((c) => picks.has(c.id)), ...sorted.filter((c) => !picks.has(c.id))],
+      picks: picks.size,
+      color: rank.get(key)!,
+    }
+  })
 }
 
 function GroupHead({ g }: { g: Group }) {
-  const first = g.rows[0]
+  // Name the group after its widest release: a season pack covers the episodes held with it.
+  const first = g.rows.reduce((a, b) => ((b.itemIds?.length ?? 0) > (a.itemIds?.length ?? 0) ? b : a))
   const passthrough = g.key.startsWith('missing:')
   // Propers/repacks that skip the delay are due at once and don't set the shared timer.
   const timed = g.rows.filter((c) => !c.skipDelay)
@@ -126,7 +151,7 @@ function GroupHead({ g }: { g: Group }) {
     <tr className="group-head">
       <td colSpan={8}>
         <div className="group-bar">
-          <span className="group-chip" title={passthrough ? 'Missing item: passed through on the next check' : 'Shared delay timer'}>
+          <span className="group-chip" title={passthrough ? 'Missing item: passed through on the next check' : 'Shared delay timer: these releases share an episode'}>
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="8" cy="8" r="6.25" />
               <path d="M8 4.5V8l2.5 1.5" />
@@ -150,9 +175,9 @@ function GroupHead({ g }: { g: Group }) {
   )
 }
 
-// Sits at the bottom of a group: shows or hides the releases behind the top pick.
+// Sits at the bottom of a group: shows or hides the releases behind the top picks.
 function GroupToggle({ open, hidden, onToggle }: { open: boolean; hidden: number; onToggle: () => void }) {
-  const label = open ? 'Show only the top pick' : `Show ${hidden} more release${hidden === 1 ? '' : 's'}`
+  const label = open ? 'Show only the top picks' : `Show ${hidden} more release${hidden === 1 ? '' : 's'}`
   return (
     <tr className="group-toggle">
       <td colSpan={8}>
@@ -423,11 +448,17 @@ export default function App() {
       <td className="st" data-label="Status">
         <span className={`status ${c.status}`}>{c.status}</span>
         {pick && (
-          <span className="tag pick" title="Grabbed first when the shared timer runs out">
+          <span className="tag pick" title="Expected to be grabbed when the shared timer runs out: the best release for at least one of its episodes">
             top pick
           </span>
         )}
-        {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>} {c.reason}
+        {c.manual && <span className="tag manual" title="Forced with Grab now / Import now">manual</span>}
+        {c.ownedLabel && (
+          <span className="tag owned" title="Better releases held with it won its other episodes; only these are imported">
+            only {c.ownedLabel}
+          </span>
+        )}{' '}
+        {c.reason}
       </td>
       <td className="actions">
         {c.status === 'held' && (
@@ -569,12 +600,14 @@ export default function App() {
                       {i > 0 && !all[i - 1].color && <Spacer />}
                       <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
                         <GroupHead g={g} />
-                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, 1)).map((c, j) => row(c, j === 0))}
-                        <GroupToggle
-                          open={expanded.has(g.key)}
-                          hidden={g.rows.length - 1}
-                          onToggle={() => toggleGroup(g.key)}
-                        />
+                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) => row(c, j < g.picks))}
+                        {g.rows.length > g.picks && (
+                          <GroupToggle
+                            open={expanded.has(g.key)}
+                            hidden={g.rows.length - g.picks}
+                            onToggle={() => toggleGroup(g.key)}
+                          />
+                        )}
                       </tbody>
                       {i < all.length - 1 && <Spacer />}
                     </Fragment>

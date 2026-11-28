@@ -161,13 +161,16 @@ export function validate(doc: Obj): Errors {
 
 function rulesErrors(rules: unknown, base: Path, errs: Errors) {
   if (!isObj(rules)) return
-  for (const k of ['delay', 'max_hold', 'download_timeout']) {
+  for (const k of ['delay', 'max_hold', 'download_timeout', 'fallback_delay']) {
     const v = rules[k]
     if (v != null && v !== '' && !validDuration(String(v)))
       errs[pathKey([...base, k])] = 'Use a duration such as 90m, 6h or 1h30m (no d unit)'
   }
   const f = rules.delay_factor
   if (f != null && (typeof f !== 'number' || f < 0.01 || f > 10)) errs[pathKey([...base, 'delay_factor'])] = 'Between 0.01 and 10'
+  const pct = rules.pack_min_upgrade_percent
+  if (pct != null && (typeof pct !== 'number' || !Number.isInteger(pct) || pct < 1 || pct > 100))
+    errs[pathKey([...base, 'pack_min_upgrade_percent'])] = 'A whole number from 1 to 100'
   const windows = getIn(rules, ['schedule', 'windows'])
   if (Array.isArray(windows))
     windows.forEach((w: Obj, i) => {

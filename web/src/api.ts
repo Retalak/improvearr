@@ -48,6 +48,10 @@ export interface Candidate {
   size: number
   publishDate: string
   mediaTitle: string
+  itemIds: number[] | null
+  // The episodes a release won among those held with it, when not all of its own.
+  ownedIds?: number[]
+  ownedLabel?: string
   itemLabel: string
   quality: string
   qualityRank: number

@@ -223,6 +223,9 @@ type ParsedRelease struct {
 	ReleaseGroup      string         `json:"releaseGroup"`
 	Media             *MediaRef      `json:"media"`
 	Items             []MediaItem    `json:"items"`
+	// Pack is true for a Sonarr season pack (full, partial or multi-season):
+	// one file per episode, so each episode can be imported, or not, on its own.
+	Pack bool `json:"pack"`
 }
 
 // ---- API calls ----
@@ -239,8 +242,11 @@ func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error
 	case Sonarr:
 		var r struct {
 			Info *struct {
-				Quality      QualityModel `json:"quality"`
-				ReleaseGroup string       `json:"releaseGroup"`
+				Quality         QualityModel `json:"quality"`
+				ReleaseGroup    string       `json:"releaseGroup"`
+				FullSeason      bool         `json:"fullSeason"`
+				IsPartialSeason bool         `json:"isPartialSeason"`
+				IsMultiSeason   bool         `json:"isMultiSeason"`
 			} `json:"parsedEpisodeInfo"`
 			Series   *MediaRef `json:"series"`
 			Episodes []struct {
@@ -259,6 +265,7 @@ func (c *Client) Parse(ctx context.Context, title string) (*ParsedRelease, error
 		}
 		if r.Info != nil {
 			out.Quality, out.ReleaseGroup = r.Info.Quality, r.Info.ReleaseGroup
+			out.Pack = r.Info.FullSeason || r.Info.IsPartialSeason || r.Info.IsMultiSeason
 		}
 		out.Media, out.CustomFormats, out.CustomFormatScore = r.Series, r.CustomFormats, r.CustomFormatScore
 		for _, e := range r.Episodes {
