@@ -501,6 +501,7 @@ func (e *Engine) Submit(ctx context.Context, instName string, r Release) (*store
 		Quality: ev.parsed.Quality.Quality.Name, Revision: ev.parsed.Quality.Revision.Version,
 		FormatScore: ev.parsed.CustomFormatScore, CurrentLabel: ev.current,
 	}
+	c.Unmatched = ev.parsed.Media == nil || len(ev.parsed.Items) == 0
 	if m := ev.parsed.Media; m != nil {
 		c.MediaTitle = m.Title
 		for _, it := range ev.parsed.Items {
@@ -631,18 +632,23 @@ func (e *Engine) waitTick(ctx context.Context, t *time.Ticker) bool {
 // pushed are kept in the database.
 const Retention = 30 * 24 * time.Hour
 
+// UnmatchedRetention is how long releases that matched nothing in the *arr
+// are kept. They are most of what the sources send; while kept, they are
+// recognised as already seen without asking the *arr again.
+const UnmatchedRetention = 7 * 24 * time.Hour
+
 // purgeEvery is how often PurgeOld actually runs; calls in between do nothing.
 const purgeEvery = time.Hour
 
 // PurgeOld deletes releases that reached a final status more than Retention
-// ago. It runs at most once per purgeEvery.
+// ago (UnmatchedRetention for unmatched releases). It runs at most once per purgeEvery.
 func (e *Engine) PurgeOld(ctx context.Context) {
 	now := e.now()
 	if !e.lastPurge.IsZero() && now.Sub(e.lastPurge) < purgeEvery {
 		return
 	}
 	e.lastPurge = now
-	n, err := e.store.PurgeDecided(ctx, now.Add(-Retention))
+	n, err := e.store.PurgeDecided(ctx, now.Add(-Retention), now.Add(-UnmatchedRetention))
 	if err != nil {
 		e.log.Error("purging old releases", "err", err)
 		e.act.Errorf("purging old releases: %v", err)
@@ -650,7 +656,7 @@ func (e *Engine) PurgeOld(ctx context.Context) {
 	}
 	if n > 0 {
 		e.log.Info("purged old releases", "count", n)
-		e.act.Printf(activity.Info, "removed %d release(s) decided more than 30 days ago", n)
+		e.act.Printf(activity.Info, "removed %d release(s) decided more than 30 days ago (7 for unmatched releases)", n)
 	}
 }
 

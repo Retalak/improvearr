@@ -51,6 +51,49 @@ func TestMigrateAddsManualColumn(t *testing.T) {
 	}
 }
 
+func TestMigrateBackfillsUnmatched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A database created before the unmatched column existed.
+	if _, err := db.Exec(`CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT, instance TEXT NOT NULL,
+		group_key TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, download_url TEXT NOT NULL DEFAULT '',
+		magnet_url TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, indexer TEXT NOT NULL DEFAULT '',
+		size INTEGER NOT NULL DEFAULT 0, publish_date INTEGER, media_title TEXT NOT NULL DEFAULT '',
+		item_ids TEXT NOT NULL DEFAULT '[]', item_label TEXT NOT NULL DEFAULT '', quality TEXT NOT NULL DEFAULT '',
+		quality_rank INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, format_score INTEGER NOT NULL DEFAULT 0,
+		current_label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+		first_seen INTEGER NOT NULL, hold_until INTEGER NOT NULL, decided_at INTEGER,
+		download_client TEXT NOT NULL DEFAULT '', download_id TEXT NOT NULL DEFAULT '', download_path TEXT NOT NULL DEFAULT '',
+		progress REAL NOT NULL DEFAULT 0, command_id INTEGER NOT NULL DEFAULT 0, import_plan TEXT NOT NULL DEFAULT '',
+		stage_at INTEGER NOT NULL DEFAULT 0, UNIQUE(instance, title, indexer));
+		INSERT INTO candidates (instance, group_key, source, title, protocol, item_ids, status, first_seen, hold_until) VALUES
+		('s', '', 't', 'unmatched', 'torrent', 'null', 'rejected', 1, 1),
+		('s', 's:10', 't', 'matched', 'torrent', '[10]', 'rejected', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got := map[string]bool{}
+	cs, err := st.List(context.Background(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		got[c.Title] = c.Unmatched
+	}
+	if !got["unmatched"] || got["matched"] {
+		t.Fatalf("unmatched after migration = %v", got)
+	}
+}
+
 func TestUpgradeCountExcludesRepacks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	db, err := sql.Open("sqlite", "file:"+path)
@@ -157,20 +200,41 @@ func TestPurgeDecided(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldPushed := add("old-pushed", StatusPushed, old) // no upgrades row: still kept
+	week := now.Add(-8 * 24 * time.Hour)
+	addUnmatched := func(title string, st Status) int64 {
+		t.Helper()
+		c := &Candidate{Instance: "s", Source: "t", Title: title, Protocol: "torrent", Status: st,
+			FirstSeen: week, HoldUntil: week, StageAt: week, DecidedAt: &week, Unmatched: true}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		return c.ID
+	}
+	oldUnmatched := addUnmatched("old-unmatched", StatusRejected)
+	recentUnmatched := addUnmatched("recent-unmatched", StatusRejected)
+	recentDecided := now.Add(-6 * 24 * time.Hour)
+	if c, err := s.Get(ctx, recentUnmatched); err != nil {
+		t.Fatal(err)
+	} else {
+		c.DecidedAt = &recentDecided
+		if err := s.Save(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	n, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour))
+	n, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour), now.Add(-7*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("purged %d rows, want 2", n)
+	if n != 3 {
+		t.Fatalf("purged %d rows, want 3", n)
 	}
-	for _, id := range []int64{oldRejected, oldFailed} {
+	for _, id := range []int64{oldRejected, oldFailed, oldUnmatched} {
 		if _, err := s.Get(ctx, id); err != sql.ErrNoRows {
 			t.Errorf("candidate %d should be purged, got err=%v", id, err)
 		}
 	}
-	for _, id := range []int64{recentRejected, oldHeld, oldDownloading, oldUpgrade, oldPushed} {
+	for _, id := range []int64{recentRejected, oldHeld, oldDownloading, oldUpgrade, oldPushed, recentUnmatched} {
 		if _, err := s.Get(ctx, id); err != nil {
 			t.Errorf("candidate %d should be kept: %v", id, err)
 		}

@@ -86,6 +86,12 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"id": 10, "seasonNumber": 1, "episodeNumber": 2})
 	case r.URL.Path == "/api/v3/system/status":
 		_ = enc.Encode(map[string]any{"version": "4.0.0"})
+	case r.URL.Path == "/api/v3/parse" && strings.Contains(r.URL.Query().Get("title"), "UNKNOWN"):
+		// Matches nothing in the library.
+		title := r.URL.Query().Get("title")
+		qid, qname := qualityFor(title)
+		_ = enc.Encode(map[string]any{"title": title,
+			"parsedEpisodeInfo": map[string]any{"quality": qualityJSON(qid, qname, 1)}, "episodes": []any{}})
 	case r.URL.Path == "/api/v3/parse":
 		title := r.URL.Query().Get("title")
 		qid, qname := qualityFor(title)
@@ -943,6 +949,35 @@ func TestPurgeOldRunsHourly(t *testing.T) {
 	h.e.PurgeOld(ctx)
 	if !gone() {
 		t.Fatal("release decided more than Retention ago was not purged")
+	}
+}
+
+func TestPurgeOldUnmatched(t *testing.T) {
+	h := setup(t, "push", config.Rules{}, nil)
+	ctx := context.Background()
+	unmatched := h.submit(t, "Other.Show.S01E01.1080p.WEB-DL-UNKNOWN")
+	if unmatched.Status != store.StatusRejected || !unmatched.Unmatched {
+		t.Fatalf("got %s unmatched=%v (%s), want an unmatched rejection", unmatched.Status, unmatched.Unmatched, unmatched.Reason)
+	}
+	matched := h.submit(t, "Show.S01E02.1080p.WEB-DL-GRP")
+	if matched.Unmatched {
+		t.Fatal("matched release flagged as unmatched")
+	}
+	if err := h.e.store.SetStatus(ctx, matched.ID, store.StatusRejected, "test"); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(id int64) bool {
+		_, err := h.e.store.Get(ctx, id)
+		return err == nil
+	}
+
+	*h.now = time.Now().Add(UnmatchedRetention + time.Hour)
+	h.e.PurgeOld(ctx)
+	if exists(unmatched.ID) {
+		t.Error("unmatched release decided more than UnmatchedRetention ago was not purged")
+	}
+	if !exists(matched.ID) {
+		t.Error("matched release younger than Retention was purged")
 	}
 }
 
