@@ -186,6 +186,9 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 	}
 
 	plan := importPlan{Previous: map[int]int{}}
+	// The episodes this release won among the releases held with it; files for
+	// other episodes are left to the releases that won them.
+	owned := c.Owned()
 	files := map[int]*arr.MediaFile{}
 	for _, it := range preview {
 		name := it.Name
@@ -208,6 +211,10 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 		itemIDs := it.ItemIDs()
 		if len(itemIDs) == 0 {
 			plan.Skipped = append(plan.Skipped, name+": no episodes matched")
+			continue
+		}
+		if !covers(owned, itemIDs) {
+			plan.Skipped = append(plan.Skipped, name+": left to a better release for that episode")
 			continue
 		}
 		rel := &arr.ParsedRelease{Quality: it.QualityModel(), CustomFormatScore: it.CustomFormatScore}

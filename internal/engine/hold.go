@@ -19,11 +19,12 @@ import (
 // a proper/repack queued with repacks_skip_delay can be due while the rest of
 // its group still waits.
 //
-// The releases are tried best first. Each one that is grabbed claims its items
-// for the rest of the round: due releases whose items it covers are superseded,
-// and the others it shares an item with wait for it to finish, then are
-// re-checked against the result. Releases sharing nothing with those grabbed
-// or in flight are grabbed too.
+// In import mode the releases are chosen episode by episode (grabPerItem).
+// Otherwise (push mode, missing passthrough) they are tried best first, and
+// each one that is grabbed claims its items for the rest of the round: due
+// releases whose items it covers are superseded, and the others it shares an
+// item with wait for it to finish, then are re-checked against the result.
+// Releases sharing nothing with those grabbed or in flight are grabbed too.
 func (e *Engine) processGroup(ctx context.Context, group string) error {
 	held, err := e.dueHeld(ctx, group)
 	if err != nil || len(held) == 0 {
@@ -43,12 +44,13 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		return err
 	}
 	claimed := itemsOf(inflight)
-	if !slices.ContainsFunc(held, func(c store.Candidate) bool { return !overlaps(claimed, c.ItemIDs) }) {
+	missing := strings.HasPrefix(group, "missing:")
+	perItem := !missing && inst.importMode() // see grabPerItem; otherwise whole releases take turns
+	if !perItem && !slices.ContainsFunc(held, func(c store.Candidate) bool { return !overlaps(claimed, c.ItemIDs) }) {
 		// Wait for the in-flight releases to finish; these are re-evaluated against the result.
 		return e.store.SetGroupReason(ctx, group, waitingInFlight, now)
 	}
 
-	missing := strings.HasPrefix(group, "missing:")
 	rules := inst.Config.Rules
 
 	if !missing {
@@ -89,6 +91,9 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		}
 	}
 
+	if perItem {
+		return e.grabPerItem(ctx, inst, held, claimed)
+	}
 	if inst.Config.DryRun {
 		return e.dryRunMark(ctx, inst, held, missing, claimed)
 	}
@@ -164,11 +169,12 @@ func (e *Engine) setReason(ctx context.Context, c *store.Candidate, reason strin
 	return e.store.Save(ctx, c)
 }
 
-// itemsOf returns the set of item IDs the candidates cover.
+// itemsOf returns the set of item IDs the candidates are to import (see
+// store.Candidate.Owned).
 func itemsOf(cs []store.Candidate) map[int]bool {
 	set := map[int]bool{}
 	for _, c := range cs {
-		for _, id := range c.ItemIDs {
+		for _, id := range c.Owned() {
 			set[id] = true
 		}
 	}
@@ -187,29 +193,52 @@ func covers(winner, ids []int) bool {
 
 // grab re-validates one held candidate and starts it: a download in import
 // mode, or a push in push mode (and always for missing passthrough). It returns
-// true once the candidate is on its way, so the rest of its group is superseded.
+// true once the candidate is on its way.
 func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) (bool, error) {
-	var upgrades, repacks []int
+	var ev *evaluation
 	if !missing {
-		// Library state may have changed while we were holding.
-		ev, err := e.evaluate(ctx, inst, c.Title)
-		if err != nil {
-			c.Status, c.Reason = store.StatusFailed, err.Error()
-			e.act.Errorf("%s: re-checking before grab failed: %v", describe(c), err)
-			return false, e.store.Save(ctx, c)
+		var err error
+		if ev, err = e.recheck(ctx, inst, c); err != nil || ev == nil {
+			return false, err
 		}
-		if ev.ok && len(ev.queued) > 0 && !c.Manual {
-			// The *arr started (another) first download for the item meanwhile.
-			return false, e.startQueueWait(ctx, inst, c, ev)
-		}
-		if !ev.ok {
-			c.Status, c.Reason = store.StatusRejected, ev.status("no longer an upgrade: ")
-			e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
-			return false, e.store.Save(ctx, c)
-		}
-		upgrades, repacks = ev.upgrades, ev.repacks
 	}
+	return e.begin(ctx, inst, c, missing, ev)
+}
+
+// recheck evaluates a held candidate again before it is grabbed, since the
+// library may have changed while it was held. It returns nil if the candidate
+// is no longer an upgrade or could not be checked (it is then saved as
+// rejected or failed), and errQueueWait if its group must now wait for the
+// *arr's own download of an item.
+func (e *Engine) recheck(ctx context.Context, inst *Instance, c *store.Candidate) (*evaluation, error) {
+	ev, err := e.evaluate(ctx, inst, c.Title)
+	if err != nil {
+		c.Status, c.Reason = store.StatusFailed, err.Error()
+		e.act.Errorf("%s: re-checking before grab failed: %v", describe(c), err)
+		return nil, e.store.Save(ctx, c)
+	}
+	if ev.ok && len(ev.queued) > 0 && !c.Manual {
+		// The *arr started (another) first download for the item meanwhile.
+		return nil, e.startQueueWait(ctx, inst, c, ev)
+	}
+	if !ev.ok {
+		c.Status, c.Reason = store.StatusRejected, ev.status("no longer an upgrade: ")
+		e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
+		return nil, e.store.Save(ctx, c)
+	}
+	return ev, nil
+}
+
+// begin starts a checked candidate (ev is nil for missing passthrough): a
+// push, or a download into improvearr's own category. It returns true once the
+// candidate is on its way. Unless the candidate's owned items were chosen with
+// the rest of its group (OwnedIDs set), the releases it covers are superseded.
+func (e *Engine) begin(ctx context.Context, inst *Instance, c *store.Candidate, missing bool, ev *evaluation) (bool, error) {
 	if missing || !inst.importMode() {
+		var upgrades, repacks []int
+		if ev != nil {
+			upgrades, repacks = ev.upgrades, ev.repacks
+		}
 		return e.push(ctx, inst, c, missing, upgrades, repacks)
 	}
 
@@ -231,8 +260,19 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 		return true, err
 	}
 	e.log.Info("download started", "instance", inst.Config.Name, "title", c.Title, "client", client.Name())
-	e.act.Printf(activity.Active, "%s download started via %s%s", describe(c), client.Name(), manualTag(c))
+	e.act.Printf(activity.Active, "%s download started via %s%s%s", describe(c), client.Name(), ownedNote(c), manualTag(c))
+	if c.OwnedIDs != nil {
+		return true, nil
+	}
 	return true, e.supersede(ctx, c)
+}
+
+// ownedNote says how many of a release's items it is to import, when that is not all of them.
+func ownedNote(c *store.Candidate) string {
+	if c.OwnedIDs == nil || len(c.OwnedIDs) >= len(c.ItemIDs) {
+		return ""
+	}
+	return fmt.Sprintf(" for %d of its %d episodes", len(c.OwnedIDs), len(c.ItemIDs))
 }
 
 // errQueueWait stops a group's grab: it now waits on the *arr's own download.
@@ -314,10 +354,10 @@ func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, he
 // held and are re-checked against the result later.
 func (e *Engine) supersede(ctx context.Context, c *store.Candidate) error {
 	if c.Manual {
-		return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.ItemIDs, nil)
+		return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), nil)
 	}
 	now := e.now()
-	return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.ItemIDs, &now)
+	return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), &now)
 }
 
 // push hands a release to the *arr's /release/push endpoint; upgrades are the

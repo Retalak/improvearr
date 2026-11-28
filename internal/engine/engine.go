@@ -193,8 +193,17 @@ type evaluation struct {
 	// upgrades are the item IDs the release is an upgrade for. A season pack in
 	// import mode need not upgrade every episode (pack_min_upgrade_percent).
 	upgrades []int
-	repacks  []int // those of upgrades for which it is a proper/repack of the existing file
-	repack   bool  // the release is a proper/repack for every item in upgrades
+	// noFile are the item IDs with no file and nothing in the *arr's queue:
+	// importing the release would fill them.
+	noFile []int
+	// pack: the release is a season pack in import mode, whose episodes are
+	// imported one by one. Any other release is imported whole or not at all.
+	pack bool
+	// need is how many of upgrades a pack must keep (pack_min_upgrade_percent);
+	// for any other release it is all of them.
+	need    int
+	repacks []int // those of upgrades for which it is a proper/repack of the existing file
+	repack  bool  // the release is a proper/repack for every item in upgrades
 	// queued names the *arr's own downloads for items that have no file yet. The
 	// release beats them, but must wait for them to land before it is grabbed.
 	queued []string
@@ -277,6 +286,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		fs := files[item.ID]
 		if len(fs) == 0 {
 			missing++
+			ev.noFile = append(ev.noFile, item.ID)
 			continue
 		}
 		compared++
@@ -335,9 +345,9 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 	pack := parsed.Pack && inst.importMode()
 	need := compared
 	if pack {
-		pct := inst.Config.Rules.PackMinUpgradePercent
-		need = max(1, (compared*pct+99)/100)
+		need = packNeed(compared, inst.Config.Rules.PackMinUpgradePercent)
 	}
+	ev.pack, ev.need = pack, need
 	if upgraded < need {
 		ev.reason = failures[0]
 		if pack && upgraded > 0 {
@@ -365,6 +375,12 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		ev.reason += ")"
 	}
 	return ev, nil
+}
+
+// packNeed is how many of a pack's compared episodes pack_min_upgrade_percent
+// requires it to upgrade: pct percent, rounded up, and at least one.
+func packNeed(compared, pct int) int {
+	return max(1, (compared*pct+99)/100)
 }
 
 // queueWaitReason says what a release whose evaluation found queued downloads is waiting for.
