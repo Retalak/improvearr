@@ -32,7 +32,7 @@ func (s *Server) setupPage(w http.ResponseWriter, srv config.Server, next, msg s
 <h1>improve<span>arr</span></h1>
 <h2>Set up a login</h2>
 <p>Choose a username and password for improvearr. They are stored in its database as a hash, never as they are.</p>` + errorHTML(msg) + `
-<label>Username<input name="username" autocomplete="username" required autofocus></label>
+<label>Username<input name="username" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="new-password" required></label>
 <label>Repeat password<input name="confirm" type="password" autocomplete="new-password" required></label>
 <input type="hidden" name="action" value="create">` + nextField + `
