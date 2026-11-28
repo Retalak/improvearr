@@ -179,7 +179,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				return
 			}
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				s.setupPage(w, srv, safeNext(requestTarget(r)), "")
+				s.setupPage(w, srv, safeNext(requestTarget(r)), "", false)
 				return
 			}
 			http.Error(w, "set up a login first", http.StatusUnauthorized)

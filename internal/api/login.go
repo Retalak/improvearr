@@ -186,6 +186,12 @@ button{font:inherit;cursor:pointer;color:#fff;background:#5d9cec;border:0;border
 button.danger{background:transparent;color:#f05050;border:1px solid #f05050}
 .err{margin:0;color:#f05050}
 .warn{color:#f0ad4e}
+.hint{font-size:12px;color:#9a9aa5}
+details.skip{width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:16px}
+details.skip summary{list-style:none;cursor:pointer;color:#9a9aa5;border:1px solid #3a3a42;border-radius:4px;padding:7px 14px}
+details.skip summary::-webkit-details-marker{display:none}
+details.skip summary:hover,details.skip summary:focus-visible{color:#e6e6e6;border-color:#9a9aa5}
+details.skip[open] summary{display:none}
 </style></head><body>
 ` + body + `
 </body></html>`
