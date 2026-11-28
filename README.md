@@ -22,7 +22,22 @@ improvearr runs as a single program with a built-in web UI, listening on port `7
 
 Then [setup](#setup) and start in [dry run](https://github.com/Retalak/improvearr/wiki/Dry-run).
 
-### Docker Compose (recommended)
+### Docker
+
+**Image tags**
+
+| Tag | What it is |
+|---|---|
+| `latest` | The newest stable release. |
+| `0.1.0` | That exact release. Pin this to upgrade only when you choose. |
+| `0.1` | The newest `0.1.x` release. |
+| `edge` | The latest build of the `main` branch. May be unstable. |
+
+**User and permissions.** By default, the image runs as user and group `1000`, and `/config` must be writable by it. If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
+
+**Logs:** `docker logs improvearr`. The activity log is also in the UI's *Logs* tab and in `config/improvearr.log`.
+
+#### Docker Compose (recommended)
 
 1. Make folders, download base config, and give config folder to the user the container runs as (`1000` by default):
    ```bash
@@ -49,26 +64,13 @@ Then [setup](#setup) and start in [dry run](https://github.com/Retalak/improvear
        volumes:
          - ./config:/config
    ```
-   Put it on the same Docker network as Sonarr, Radarr and your download clients, so improvearr can reach them by container name (`http://sonarr:8989`).
+   Put it on the same Docker network(s) as the arrs (Sonarr, Prowlarr, Tracearr, autobrr, etc.) and your download clients, so improvearr can reach them by container name (`http://sonarr:8989`).
 4. Start it, then open `http://<host>:7979` and set up a login:
    ```bash
    docker compose up -d
    ```
 
-**Image tags**
-
-| Tag | What it is |
-|---|---|
-| `latest` | The newest stable release. |
-| `0.1.0` | That exact release. Pin this to upgrade only when you choose. |
-| `0.1` | The newest `0.1.x` release. |
-| `edge` | The latest build of the `main` branch. May be unstable. |
-
-**User and permissions.** By default, the image runs as user and group `1000`, and `/config` must be writable by it. If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
-
-**Logs:** `docker logs improvearr`. The activity log is also in the UI's *Logs* tab and in `config/improvearr.log`.
-
-### docker run
+#### docker run
 
 Prepare `/config` as in step 1 above first.
 ```bash
@@ -167,7 +169,7 @@ Check the [changelog](CHANGELOG.md) before upgrading. When a new version changes
 
 ## Rules
 
-See [Rules](https://github.com/Retalak/improvearr/wiki/Rules)
+Rules can be configured through the web UI, or through config.yml. Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr instance under that instance's own `rules:`. See [Rules](https://github.com/Retalak/improvearr/wiki/Rules) 
 
 ## How it works
 
@@ -175,7 +177,7 @@ See how improvearr evaluates, holds, downloads and imports releases, why you can
 
 ## Prowlarr polling
 
-See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling) in the wiki: what each poll costs your indexers, and how the interval works across restarts.
+See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling) in the wiki: what each poll costs your indexers, and how the polling interval works.
 
 ## autobrr
 
@@ -232,6 +234,10 @@ handle /improvearr* {
 
 Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, that's fine: improvearr's login uses its own cookie, not the `Authorization` header. The webhook and compat endpoints always need improvearr's API key.
 
+## Push mode
+
+improvearr can be run in `mode: push` to push all releases to the arr and allow it to handle downloading/importing. See [How it works - Push mode](https://github.com/Retalak/improvearr/wiki/How-it-works#push-mode)
+
 ## Other useful information
 
 - [Running](https://github.com/Retalak/improvearr/wiki/Running)
@@ -264,7 +270,7 @@ To build the Docker image yourself instead, use `make docker`, or replace `image
 
 ## Known limitations / roadmap
 
-- [ ] **Season packs** are imported as a unit once *no* episode in the pack is being watched. Files that aren't upgrades are skipped, not imported. Importing the other episodes while one is being watched is not supported yet.
+- [ ] **Season packs** are imported as a unit once *no* episode in the pack is being watched when using Tracearr integration. Files that aren't upgrades are skipped, not imported. Importing the other episodes while one is being watched is not supported yet.
 - [ ] **Indexer flags** (freeleech, internal, …) aren't passed through yet, so custom formats that rely on them don't match on import.
 - [ ] **Sonarr/Radarr's Activity → Queue** doesn't show improvearr's downloads, because the *arrs don't track them. Use improvearr's *Active* tab instead. Upgraded shows the import.
 - [ ] More download clients (Transmission, Deluge, NZBGet), and notifications in the UI.
