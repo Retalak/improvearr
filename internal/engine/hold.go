@@ -111,7 +111,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 // mode, or a push in push mode (and always for missing passthrough). It returns
 // true once the candidate is on its way, so the rest of its group is superseded.
 func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) (bool, error) {
-	var repacks []int
+	var upgrades, repacks []int
 	if !missing {
 		// Library state may have changed while we were holding.
 		ev, err := e.evaluate(ctx, inst, c.Title)
@@ -129,10 +129,10 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 			e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
 			return false, e.store.Save(ctx, c)
 		}
-		repacks = ev.repacks
+		upgrades, repacks = ev.upgrades, ev.repacks
 	}
 	if missing || !inst.importMode() {
-		return e.push(ctx, inst, c, missing, repacks)
+		return e.push(ctx, inst, c, missing, upgrades, repacks)
 	}
 
 	client := e.clientFor(inst, c.Protocol)
@@ -235,9 +235,9 @@ func (e *Engine) supersede(ctx context.Context, c *store.Candidate) error {
 	return e.store.SupersedeDue(ctx, c.GroupKey, c.ID, e.now())
 }
 
-// push hands a release to the *arr's /release/push endpoint;
-// repacks are the item IDs it is a proper/repack for.
-func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, missing bool, repacks []int) (bool, error) {
+// push hands a release to the *arr's /release/push endpoint; upgrades are the
+// item IDs it is an upgrade for, and repacks those it is a proper/repack for.
+func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, missing bool, upgrades, repacks []int) (bool, error) {
 	res, err := inst.Client.Push(ctx, arr.PushRelease{
 		Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL, Protocol: c.Protocol,
 		Indexer: c.Indexer, PublishDate: c.PublishDate, Size: c.Size,
@@ -261,7 +261,7 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 		return true, err
 	}
 	if !missing {
-		if err := e.store.RecordUpgrade(ctx, inst.Config.Name, c.ItemIDs, repacks, c.ID); err != nil {
+		if err := e.store.RecordUpgrade(ctx, inst.Config.Name, upgrades, repacks, c.ID); err != nil {
 			return true, err
 		}
 	}

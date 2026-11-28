@@ -190,13 +190,16 @@ type evaluation struct {
 	reason  string // human-readable decision
 	ok      bool   // qualifies as an upgrade under all rules except timing
 	current string // label of the existing file(s)
-	repacks []int  // item IDs for which the release is a proper/repack of the existing file
-	repack  bool   // the release is a proper/repack for every item that has a file
+	// upgrades are the item IDs the release is an upgrade for. A season pack in
+	// import mode need not upgrade every episode (pack_min_upgrade_percent).
+	upgrades []int
+	repacks  []int // those of upgrades for which it is a proper/repack of the existing file
+	repack   bool  // the release is a proper/repack for every item in upgrades
 	// queued names the *arr's own downloads for items that have no file yet. The
 	// release beats them, but must wait for them to land before it is grabbed.
 	queued []string
 	// fileQualities are the quality IDs of the existing (or queued) files the
-	// release was judged against; delay_factor scales the delay by the worst.
+	// release would replace; delay_factor scales the delay by the worst.
 	fileQualities []int
 	// repackNotPreferred: the release is a newer revision of a file it was judged
 	// against, but the *arr doesn't prefer propers/repacks.
@@ -230,38 +233,14 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		return nil, err
 	}
 
-	compared := 0
-	var reasons, current []string
-	// against judges the release against an item's existing or queued file,
-	// reporting false once the release is out.
-	against := func(item arr.MediaItem, f *arr.MediaFile, what string) (bool, error) {
-		compared++
-		ev.fileQualities = append(ev.fileQualities, f.Quality.Quality.ID)
-		current = append(current, fmt.Sprintf("%s%s (%d)", what, f.Quality.Quality.Name, f.CustomFormatScore))
-		ev.current = strings.Join(current, ", ")
-		if excluded != "" {
-			ev.reason = excluded
-			return false, nil
-		}
-		v := EvaluateUpgrade(ev.profile, f, parsed, opts)
-		ev.repackNotPreferred = ev.repackNotPreferred || v.RepackNotPreferred
-		if !v.Upgrade {
-			ev.reason = prefixItem(c.Kind, parsed.Items, item, what+v.Reason)
-			return false, nil
-		}
-		if reason, err := e.limitReached(ctx, inst, item.ID, v); err != nil {
-			return false, err
-		} else if reason != "" {
-			ev.reason = prefixItem(c.Kind, parsed.Items, item, reason)
-			return false, nil
-		}
-		reasons = append(reasons, what+v.Reason)
-		if v.Repack {
-			ev.repacks = append(ev.repacks, item.ID)
-		}
-		return true, nil
+	// A file the release is judged against: an item's existing file, or a first
+	// download for it in the *arr's queue.
+	type judgedFile struct {
+		f      *arr.MediaFile
+		what   string // "" or "queued "
+		queued string // the queued download's title
 	}
-
+	files := map[int][]judgedFile{}
 	var noFile []arr.MediaItem
 	for _, item := range parsed.Items {
 		f, err := c.File(ctx, item)
@@ -272,12 +251,8 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 			noFile = append(noFile, item)
 			continue
 		}
-		if ok, err := against(item, f, ""); !ok {
-			return ev, err
-		}
+		files[item.ID] = append(files[item.ID], judgedFile{f: f})
 	}
-
-	missing := 0
 	if len(noFile) > 0 {
 		// The *arr may already be downloading a first file for these: judge the
 		// release against that instead of throwing it out as "no existing file".
@@ -289,23 +264,62 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range noFile {
-			found := false
-			for _, q := range queue {
-				if q.ItemID != item.ID {
-					continue
-				}
-				found = true
-				if ok, err := against(item, q.File(), "queued "); !ok {
-					return ev, err
-				}
-				if !slices.Contains(ev.queued, q.Title) {
-					ev.queued = append(ev.queued, q.Title)
-				}
+		for _, q := range queue {
+			files[q.ItemID] = append(files[q.ItemID], judgedFile{f: q.File(), what: "queued ", queued: q.Title})
+		}
+	}
+
+	// Judge the release episode by episode. An episode counts as upgraded when
+	// the release beats every file it is judged against there.
+	compared, missing := 0, 0
+	var reasons, failures, current []string
+	for _, item := range parsed.Items {
+		fs := files[item.ID]
+		if len(fs) == 0 {
+			missing++
+			continue
+		}
+		compared++
+		upgrade, repack, quals := true, true, []int(nil)
+		var itemReasons []string
+		for _, jf := range fs {
+			current = append(current, fmt.Sprintf("%s%s (%d)", jf.what, jf.f.Quality.Quality.Name, jf.f.CustomFormatScore))
+			ev.current = strings.Join(current, ", ")
+			if jf.queued != "" && !slices.Contains(ev.queued, jf.queued) {
+				ev.queued = append(ev.queued, jf.queued)
 			}
-			if !found {
-				missing++
+			if !upgrade {
+				continue // still list the other files it was judged against
 			}
+			if excluded != "" { // the profile is the series': it excludes every episode
+				ev.reason = excluded
+				return ev, nil
+			}
+			v := EvaluateUpgrade(ev.profile, jf.f, parsed, opts)
+			ev.repackNotPreferred = ev.repackNotPreferred || v.RepackNotPreferred
+			reason := ""
+			if !v.Upgrade {
+				reason = jf.what + v.Reason
+			} else if reason, err = e.limitReached(ctx, inst, item.ID, v); err != nil {
+				return nil, err
+			}
+			if reason != "" {
+				upgrade = false
+				failures = append(failures, prefixItem(c.Kind, parsed.Items, item, reason))
+				continue
+			}
+			itemReasons = append(itemReasons, jf.what+v.Reason)
+			repack = repack && v.Repack
+			quals = append(quals, jf.f.Quality.Quality.ID)
+		}
+		if !upgrade {
+			continue
+		}
+		reasons = append(reasons, itemReasons...)
+		ev.upgrades = append(ev.upgrades, item.ID)
+		ev.fileQualities = append(ev.fileQualities, quals...)
+		if repack {
+			ev.repacks = append(ev.repacks, item.ID)
 		}
 	}
 
@@ -314,14 +328,41 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		ev.reason = "no existing file"
 		return ev, nil
 	}
-	if missing > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d of %d episodes missing", missing, len(parsed.Items)))
+	upgraded := len(ev.upgrades)
+	// A season pack's episodes are separate files, imported one by one, so in
+	// import mode it may leave some alone. Anything else (one file for several
+	// episodes, or a push the *arr judges as a whole) must upgrade them all.
+	pack := parsed.Pack && inst.importMode()
+	need := compared
+	if pack {
+		pct := inst.Config.Rules.PackMinUpgradePercent
+		need = max(1, (compared*pct+99)/100)
+	}
+	if upgraded < need {
+		ev.reason = failures[0]
+		if pack && upgraded > 0 {
+			ev.reason = fmt.Sprintf("upgrade for only %d of %d episodes (pack_min_upgrade_percent: %d%%); %s",
+				upgraded, compared, inst.Config.Rules.PackMinUpgradePercent, failures[0])
+		}
+		// Only the episodes it would replace are of interest once it qualifies.
+		ev.upgrades, ev.repacks, ev.fileQualities = nil, nil, nil
+		return ev, nil
 	}
 	ev.ok = true
-	ev.repack = len(ev.repacks) == compared
+	ev.repack = len(ev.repacks) == upgraded
 	ev.reason = reasons[0]
 	if len(reasons) > 1 {
 		ev.reason += fmt.Sprintf(" (+%d more)", len(reasons)-1)
+	}
+	if missing > 0 {
+		ev.reason += fmt.Sprintf("; %d of %d episodes missing", missing, len(parsed.Items))
+	}
+	if upgraded < compared {
+		ev.reason += fmt.Sprintf("; not an upgrade for %d of %d episodes (%s", compared-upgraded, compared, failures[0])
+		if len(failures) > 1 {
+			ev.reason += fmt.Sprintf(", +%d more", len(failures)-1)
+		}
+		ev.reason += ")"
 	}
 	return ev, nil
 }

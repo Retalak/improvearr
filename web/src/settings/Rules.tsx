@@ -58,6 +58,15 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         def: 0,
         help: 'Require custom-format-only upgrades to gain at least this many points more than the quality profile’s own minimum increment.',
       },
+      {
+        path: ['pack_min_upgrade_percent'],
+        label: 'Season pack min upgrade %',
+        kind: 'int',
+        def: 50,
+        min: 1,
+        max: 100,
+        help: 'A season pack must be an upgrade for at least this percentage of its episodes that have a file. Only those episodes are imported; the others keep their files. Import mode only: in push mode every episode must be an upgrade. 1–100; 100 = every episode.',
+      },
     ],
   },
   {

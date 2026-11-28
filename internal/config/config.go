@@ -175,6 +175,12 @@ type Rules struct {
 	// MinFormatScoreGain requires a custom-format-only upgrade to beat the current
 	// file's score by at least this much (on top of the profile's minUpgradeFormatScore).
 	MinFormatScoreGain int `yaml:"min_format_score_gain" json:"min_format_score_gain"`
+	// PackMinUpgradePercent is the share of a season pack's episodes, among
+	// those with a file (or a first download in the *arr's queue), that it must
+	// be an upgrade for. The others are left as they are when it is imported.
+	// Import mode only: in push mode the *arr wants every episode upgraded.
+	// 1 to 100; 100 = every episode; default 50.
+	PackMinUpgradePercent int `yaml:"pack_min_upgrade_percent" json:"pack_min_upgrade_percent"`
 	// Schedule restricts when upgrades may start downloading and/or be imported. Empty = any time.
 	Schedule Schedule `yaml:"schedule" json:"schedule"`
 	// Playback configures the Tracearr "nobody is watching" gate. In import mode it is
@@ -291,7 +297,7 @@ func Parse(raw []byte, name string) (*Config, error) {
 		Database:     "improvearr.db",
 		TickInterval: Duration(30 * time.Second),
 		ActivityLog:  ActivityLog{File: "improvearr.log", RetainDays: 14},
-		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1,
+		Rules: Rules{Missing: "ignore", Playback: Playback{Scope: "item"}, DelayFactor: 1, PackMinUpgradePercent: 50,
 			Schedule: Schedule{Gate: "import"}, DownloadTimeout: Duration(24 * time.Hour),
 			TorrentTimeoutAction: TimeoutDeleteIfEmpty, RejectAction: RejectKeep},
 	}
@@ -438,6 +444,9 @@ func (r Rules) Validate() error {
 	}
 	if r.DelayFactor < MinDelayFactor || r.DelayFactor > MaxDelayFactor {
 		return fmt.Errorf("delay_factor must be between %g and %g, got %g", MinDelayFactor, MaxDelayFactor, r.DelayFactor)
+	}
+	if r.PackMinUpgradePercent < 1 || r.PackMinUpgradePercent > 100 {
+		return fmt.Errorf("pack_min_upgrade_percent must be between 1 and 100, got %d", r.PackMinUpgradePercent)
 	}
 	for _, p := range r.QualityProfiles {
 		if strings.TrimSpace(p) == "" {
