@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { api, apiURL, login, type Candidate, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
+import { api, apiURL, login, type Candidate, type CandidatePage, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
 import Logs from './Logs'
 import { Tooltip } from './Tooltip'
 import Settings from './settings/Settings'
@@ -208,6 +208,73 @@ function Services({ title, items }: { title: string; items?: Service[] | null })
   )
 }
 
+// Releases per page on the list tabs, remembered per browser.
+const pageSizes = [25, 50, 100, 200]
+const pageSizeKey = 'improvearr.pageSize'
+function savedPageSize() {
+  try {
+    const n = Number(localStorage.getItem(pageSizeKey))
+    if (pageSizes.includes(n)) return n
+  } catch {
+    // Storage blocked: use the default.
+  }
+  return 50
+}
+
+function Pager({
+  page,
+  size,
+  total,
+  unit,
+  onPage,
+  onSize,
+}: {
+  page: number
+  size: number
+  total: number
+  unit: string
+  onPage: (p: number) => void
+  onSize: (n: number) => void
+}) {
+  const pages = Math.max(1, Math.ceil(total / size))
+  const from = total ? (page - 1) * size + 1 : 0
+  const to = Math.min(total, page * size)
+  return (
+    <div className="pager" role="navigation" aria-label="Pages">
+      <span className="pager-range">
+        {from}–{to} of {total} {unit}
+      </span>
+      <span className="pager-pages">
+        <button onClick={() => onPage(1)} disabled={page <= 1} aria-label="First page" title="First page">
+          «
+        </button>
+        <button onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label="Previous page" title="Previous page">
+          ‹
+        </button>
+        <span>
+          Page {page} of {pages}
+        </span>
+        <button onClick={() => onPage(page + 1)} disabled={page >= pages} aria-label="Next page" title="Next page">
+          ›
+        </button>
+        <button onClick={() => onPage(pages)} disabled={page >= pages} aria-label="Last page" title="Last page">
+          »
+        </button>
+      </span>
+      <label className="pager-size">
+        Per page{' '}
+        <select value={size} onChange={(e) => onSize(Number(e.target.value))}>
+          {pageSizes.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  )
+}
+
 // React 18 has no typed `inert` prop; it blocks keyboard focus where pointer-events: none can't.
 const inert = { inert: '' } as object
 
@@ -226,16 +293,30 @@ export default function App() {
     if (settingsDirty.current && !confirm('Leave Settings? Your unsaved changes will be lost.')) return
     settingsDirty.current = false
     setTabState(t)
+    setPage(1)
   }
   const [status, setStatus] = useState<StatusResponse>()
-  // Rows are tagged with the tab they were fetched for. While a newly opened tab loads, the
-  // previous tab's list stays up, dimmed and inert, laid out as the tab it came from.
-  const [data, setData] = useState<{ tab: Tab; rows: Candidate[] }>()
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSizeState] = useState(savedPageSize)
+  const setPageSize = (n: number) => {
+    // Stay on the page that holds the first entry shown now.
+    setPage(Math.floor(((page - 1) * pageSize) / n) + 1)
+    setPageSizeState(n)
+    try {
+      localStorage.setItem(pageSizeKey, String(n))
+    } catch {
+      // Storage blocked: the choice lasts until reload.
+    }
+  }
+  // Rows are tagged with the tab and page they were fetched for. While a newly opened tab or
+  // page loads, the previous list stays up, dimmed and inert, laid out as the tab it came from.
+  const view = `${tab}:${page}:${pageSize}`
+  const [data, setData] = useState<{ tab: Tab; view: string } & CandidatePage>()
   const rows = data?.rows
   const rowsTab = data?.tab ?? tab
-  const stale = rowsTab !== tab
-  const tabRef = useRef(tab)
-  tabRef.current = tab
+  const stale = data !== undefined && data.view !== view
+  const viewRef = useRef(view)
+  viewRef.current = view
   const [error, setError] = useState<string>()
   const [menuOpen, setMenuOpen] = useState(false)
   const current = tabs.find((t) => t.id === tab)!
@@ -245,16 +326,29 @@ export default function App() {
       setError(undefined)
       const [st, cands] = await Promise.all([
         api.status(),
-        tab !== 'settings' && tab !== 'logs' ? api.candidates(tabs.find((t) => t.id === tab)?.statuses) : undefined,
+        tab !== 'settings' && tab !== 'logs'
+          ? api.candidates({
+              statuses: tabs.find((t) => t.id === tab)?.statuses,
+              limit: pageSize,
+              offset: (page - 1) * pageSize,
+              // The queue pages by entry, so a group's releases stay on one page.
+              grouped: tab === 'queue',
+            })
+          : undefined,
       ])
       setStatus(st)
-      // A response for a tab we've since left (slow request, or a poll in flight at switch) is dropped.
-      if (tabRef.current !== tab) return
-      if (cands) setData({ tab, rows: cands })
+      // A response for a tab or page we've since left (slow request, or a poll in flight) is dropped.
+      if (viewRef.current !== view) return
+      if (cands) {
+        // The list shrank under the current page (releases moved on): go to the last page left.
+        const last = Math.max(1, Math.ceil(cands.total / pageSize))
+        if (page > last) setPage(last)
+        setData({ tab, view, ...cands })
+      }
     } catch (e) {
-      if (tabRef.current === tab) setError((e as Error).message)
+      if (viewRef.current === view) setError((e as Error).message)
     }
-  }, [tab])
+  }, [tab, page, pageSize, view])
 
   useEffect(() => {
     // Settings keeps its own sub-tab in the hash (#settings/rules).
@@ -337,8 +431,13 @@ export default function App() {
     </tr>
   )
 
+  // The queue counts entries as it shows them: each group of releases once.
   const count = (t: (typeof tabs)[number]) =>
-    t.statuses && t.id !== 'rejected' ? t.statuses.reduce((n, s) => n + (status?.counts[s] ?? 0), 0) : 0
+    t.id === 'queue' && status?.queued !== undefined
+      ? status.queued
+      : t.statuses && t.id !== 'rejected'
+        ? t.statuses.reduce((n, s) => n + (status?.counts[s] ?? 0), 0)
+        : 0
 
   return (
     <div className="layout">
@@ -426,37 +525,52 @@ export default function App() {
         ) : rows.length === 0 ? (
           <p className={stale ? 'empty stale' : 'empty'}>Nothing here yet.</p>
         ) : (
-          <table className={stale ? 'stale' : undefined} aria-busy={stale || undefined} {...(stale && inert)}>
-            <thead>
-              <tr>
-                <th>Media</th>
-                <th>Release</th>
-                <th>Quality</th>
-                <th>{currentLabel}</th>
-                <th>When</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            {rowsTab === 'queue' ? (
-              groupRows(rows).map((g, i, all) =>
-                g.color ? (
-                  <Fragment key={g.key}>
-                    {i > 0 && !all[i - 1].color && <Spacer />}
-                    <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
-                      <GroupHead g={g} />
-                      {g.rows.map((c, j) => row(c, j === 0))}
-                    </tbody>
-                    {i < all.length - 1 && <Spacer />}
-                  </Fragment>
-                ) : (
-                  <tbody key={g.key}>{row(g.rows[0])}</tbody>
-                ),
-              )
-            ) : (
-              <tbody>{rows.map((c) => row(c))}</tbody>
+          <>
+            <table className={stale ? 'stale' : undefined} aria-busy={stale || undefined} {...(stale && inert)}>
+              <thead>
+                <tr>
+                  <th>Media</th>
+                  <th>Release</th>
+                  <th>Quality</th>
+                  <th>{currentLabel}</th>
+                  <th>When</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              {rowsTab === 'queue' ? (
+                groupRows(rows).map((g, i, all) =>
+                  g.color ? (
+                    <Fragment key={g.key}>
+                      {i > 0 && !all[i - 1].color && <Spacer />}
+                      <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
+                        <GroupHead g={g} />
+                        {g.rows.map((c, j) => row(c, j === 0))}
+                      </tbody>
+                      {i < all.length - 1 && <Spacer />}
+                    </Fragment>
+                  ) : (
+                    <tbody key={g.key}>{row(g.rows[0])}</tbody>
+                  ),
+                )
+              ) : (
+                <tbody>{rows.map((c) => row(c))}</tbody>
+              )}
+            </table>
+            {data && (
+              <Pager
+                page={page}
+                size={pageSize}
+                total={data.total}
+                unit={rowsTab === 'queue' ? 'entries' : 'releases'}
+                onPage={(p) => {
+                  setPage(p)
+                  window.scrollTo(0, 0)
+                }}
+                onSize={setPageSize}
+              />
             )}
-          </table>
+          </>
         )}
       </main>
     </div>

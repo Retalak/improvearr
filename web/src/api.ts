@@ -78,6 +78,8 @@ export interface LogEntry {
 export interface StatusResponse {
   version: string
   counts: Partial<Record<Status, number>>
+  // Held entries: each group of held releases counts once.
+  queued?: number
   instances: Service[]
   downloadClients: Service[] | null
   monitoring: Service[] | null
@@ -111,7 +113,7 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { 'X-Api-Key': apiKey }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   const res = await fetch(apiURL(path), {
@@ -123,7 +125,26 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     const b = await res.json().catch(() => ({}))
     throw new ApiError(b.error ?? res.statusText, res.status)
   }
+  return res
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body)
   return res.status === 204 ? (undefined as T) : res.json()
+}
+
+// One page of a candidate list. total counts entries: releases, or with
+// grouped, groups and lone releases (a page never splits a group).
+export interface CandidatePage {
+  rows: Candidate[]
+  total: number
+}
+
+export interface PageQuery {
+  statuses?: Status[]
+  limit: number
+  offset: number
+  grouped?: boolean
 }
 
 // config.yml as the Settings page edits it: the file's own values (unset
@@ -170,13 +191,19 @@ export interface SaveResult {
 
 export const api = {
   status: () => req<StatusResponse>('GET', '/api/v1/status'),
-  candidates: (statuses?: Status[]) =>
-    req<Candidate[]>('GET', `/api/v1/candidates${statuses?.length ? `?status=${statuses.join(',')}` : ''}`),
+  candidates: async ({ statuses, limit, offset, grouped }: PageQuery): Promise<CandidatePage> => {
+    const q = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (statuses?.length) q.set('status', statuses.join(','))
+    if (grouped) q.set('group', '1')
+    const res = await send('GET', `/api/v1/candidates?${q}`)
+    const rows: Candidate[] = await res.json()
+    const total = parseInt(res.headers.get('X-Total-Count') ?? '', 10)
+    return { rows, total: Number.isNaN(total) ? rows.length : total }
+  },
   force: (id: number) => req<Candidate>('POST', `/api/v1/candidates/${id}/force`),
   reject: (id: number) => req<void>('POST', `/api/v1/candidates/${id}/reject`),
   settings: () => req<SettingsSnapshot>('GET', '/api/v1/settings'),
-  saveSettings: (version: string, config: ConfigDoc) =>
-    req<SaveResult>('PUT', '/api/v1/settings', { version, config }),
+  saveSettings: (version: string, config: ConfigDoc) => req<SaveResult>('PUT', '/api/v1/settings', { version, config }),
   apiKey: () => req<{ key: string }>('GET', '/api/v1/settings/apikey'),
   regenerateApiKey: () => req<{ key: string }>('POST', '/api/v1/settings/apikey/regenerate'),
   loginState: () => req<{ mode: LoginMode }>('GET', '/api/v1/settings/login'),
@@ -184,7 +211,8 @@ export const api = {
   disableLogin: (current: { current_username: string; current_password: string }) =>
     req<{ mode: LoginMode }>('POST', '/api/v1/settings/login/disable', current),
   // Both take an entry as it is in the Settings form, saved or not.
-  testConnection: (type: EntityType, config: unknown) => req<TestResult>('POST', '/api/v1/settings/test', { type, config }),
+  testConnection: (type: EntityType, config: unknown) =>
+    req<TestResult>('POST', '/api/v1/settings/test', { type, config }),
   profiles: (type: 'sonarr' | 'radarr', config: unknown) =>
     req<{ profiles: Profile[] }>('POST', '/api/v1/settings/profiles', { type, config }),
 }
