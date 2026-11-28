@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -183,6 +184,9 @@ func Reset(ctx context.Context, st Store) error {
 	return st.SetString(ctx, hashKey, "")
 }
 
+// MinPasswordLength is the fewest characters a new password can have.
+const MinPasswordLength = 8
+
 // Validate reports why user and pass can't be used as the login.
 func Validate(user, pass string) error {
 	switch {
@@ -192,6 +196,8 @@ func Validate(user, pass string) error {
 		return errors.New("the username can't start or end with a space")
 	case pass == "":
 		return errors.New("enter a password")
+	case utf8.RuneCountInString(pass) < MinPasswordLength:
+		return fmt.Errorf("the password must be at least %d characters", MinPasswordLength)
 	}
 	return nil
 }
