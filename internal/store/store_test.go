@@ -349,3 +349,113 @@ func TestPage(t *testing.T) {
 		t.Errorf("CountEntries(held) = %d, %v; want 4", n, err)
 	}
 }
+
+func TestPageFilter(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "filter.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	add := func(c Candidate) {
+		t.Helper()
+		c.Source, c.FirstSeen, c.HoldUntil = "prowlarr", now, now
+		if c.Status == "" {
+			c.Status = StatusRejected
+		}
+		if err := s.Insert(ctx, &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(Candidate{Instance: "sonarr", Title: "Show.S01E01.1080p", MediaTitle: "Show", Protocol: "torrent", Indexer: "Alpha", Reason: "not an upgrade"})
+	add(Candidate{Instance: "sonarr", Title: "Nothing.S01E01", Protocol: "usenet", Indexer: "Beta",
+		Reason: "release does not match anything in sonarr", Unmatched: true})
+	add(Candidate{Instance: "radarr", Title: "Film.2020.2160p", MediaTitle: "Film", Protocol: "torrent", Indexer: "Beta",
+		Status: StatusHeld})
+	add(Candidate{Instance: "radarr", Title: "Odd_100%.Name", Protocol: "torrent",
+		Reason: "release does not match anything in radarr", Unmatched: true})
+
+	check := func(name string, opts PageOpts, want ...string) {
+		t.Helper()
+		cs, total, err := s.Page(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range cs {
+			got = append(got, c.Title)
+		}
+		if total != len(want) || strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: got %v (total %d), want %v", name, got, total, want)
+		}
+	}
+	all := "Odd_100%.Name,Film.2020.2160p,Nothing.S01E01,Show.S01E01.1080p"
+	check("no filter", PageOpts{}, strings.Split(all, ",")...)
+	check("exclude unmatched", PageOpts{Filter: Filter{Unmatched: UnmatchedExclude}}, "Film.2020.2160p", "Show.S01E01.1080p")
+	check("only unmatched", PageOpts{Filter: Filter{Unmatched: UnmatchedOnly}}, "Odd_100%.Name", "Nothing.S01E01")
+	check("instance", PageOpts{Filter: Filter{Instances: []string{"radarr"}}}, "Odd_100%.Name", "Film.2020.2160p")
+	check("protocol", PageOpts{Filter: Filter{Protocols: []string{"usenet"}}}, "Nothing.S01E01")
+	check("search title, any case", PageOpts{Filter: Filter{Search: "show 1080P"}}, "Show.S01E01.1080p")
+	check("search indexer", PageOpts{Filter: Filter{Search: "beta"}}, "Film.2020.2160p", "Nothing.S01E01")
+	check("search reason", PageOpts{Filter: Filter{Search: "upgrade"}}, "Show.S01E01.1080p")
+	check("wildcards are literal", PageOpts{Filter: Filter{Search: "_100%"}}, "Odd_100%.Name")
+	check("percent alone", PageOpts{Filter: Filter{Search: "%"}}, "Odd_100%.Name")
+	check("combined", PageOpts{Statuses: []Status{StatusRejected}, Filter: Filter{Instances: []string{"sonarr"}, Unmatched: UnmatchedExclude}},
+		"Show.S01E01.1080p")
+}
+
+func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "grouped.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now()
+	add := func(title, group, protocol string, st Status) {
+		t.Helper()
+		c := &Candidate{Instance: "s", GroupKey: group, Source: "t", Title: title, Protocol: protocol,
+			Status: st, FirstSeen: now, HoldUntil: now}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a.torrent", "a", "torrent", StatusHeld)
+	add("a.usenet", "a", "usenet", StatusHeld)
+	add("a.rejected", "a", "usenet", StatusRejected)
+	add("b.torrent", "b", "torrent", StatusHeld)
+	add("lone.usenet", "", "usenet", StatusHeld)
+
+	cs, total, err := s.Page(ctx, PageOpts{Statuses: []Status{StatusHeld}, Grouped: true,
+		Filter: Filter{Protocols: []string{"usenet"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range cs {
+		mark := ""
+		if c.FilteredOut {
+			mark = "-"
+		}
+		got = append(got, mark+c.Title)
+	}
+	// Group a matches through a.usenet and comes back whole (held releases only), b not at all.
+	want := "lone.usenet,a.usenet,-a.torrent"
+	if total != 2 || strings.Join(got, ",") != want {
+		t.Errorf("got %v (total %d), want %s (total 2)", got, total, want)
+	}
+
+	// Without a filter nothing is marked.
+	cs, _, err = s.Page(ctx, PageOpts{Statuses: []Status{StatusHeld}, Grouped: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.FilteredOut {
+			t.Errorf("%s marked filtered out without a filter", c.Title)
+		}
+	}
+}

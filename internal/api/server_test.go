@@ -321,3 +321,11 @@ func TestPutSettingsStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestListCandidatesRejectsBadUnmatched(t *testing.T) {
+	h := newTestServer(t)
+	rec, body := get(t, h, "/api/v1/candidates?unmatched=maybe")
+	if rec.Code != 400 || !strings.Contains(body["error"].(string), "unmatched") {
+		t.Fatalf("got %d %v, want 400 naming unmatched", rec.Code, body)
+	}
+}
