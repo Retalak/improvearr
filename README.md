@@ -16,15 +16,15 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 improvearr runs as a single program with a built-in web UI, listening on port `7979`. It keeps its settings in `config.yml` and its state in an SQLite database (`improvearr.db`) next to it. Pick one of these:
 
-- **[Docker Compose](#docker-compose-recommended)** (recommended) or **[docker run](#docker-run)**: images for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
+- **[Docker Compose](#docker-compose-recommended)** (recommended) or **[docker run](#docker-run)**: images for amd64, arm64 and armv7.
 - **[Release binary](#release-binary)**: Linux (amd64, arm64, armv7), macOS (Intel and Apple Silicon) and Windows (amd64, arm64).
-- **[Build from source](#build-from-source-advanced)** (advanced).
+- **[Build from source](#build-from-source-advanced)**.
 
-Then [set up Sonarr/Radarr and your sources](#setup) and start in [dry run](#dry-run).
+Then [setup](#setup) and start in [dry run](https://github.com/Retalak/improvearr/wiki/Dry-run).
 
 ### Docker Compose (recommended)
 
-1. Make a folder for improvearr's config and give it to the user the container runs as (`1000`):
+1. Make folders, download base config, and give config folder to the user the container runs as (`1000` by default):
    ```bash
    mkdir -p improvearr/config && cd improvearr
    ```
@@ -64,20 +64,19 @@ Then [set up Sonarr/Radarr and your sources](#setup) and start in [dry run](#dry
 | `0.1` | The newest `0.1.x` release. |
 | `edge` | The latest build of the `main` branch. May be unstable. |
 
-**User and permissions.** The image runs as user and group `1000`, not root, and `/config` must be writable by it. If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
+**User and permissions.** By default, the image runs as user and group `1000`, and `/config` must be writable by it. If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
 
 **Logs:** `docker logs improvearr`. The activity log is also in the UI's *Logs* tab and in `config/improvearr.log`.
 
 ### docker run
 
+Prepare `/config` as in step 1 above first.
 ```bash
 docker run -d --name improvearr --restart unless-stopped \
   -p 7979:7979 -e TZ=Europe/London \
   -v "$PWD/config:/config" \
   ghcr.io/retalak/improvearr:latest
 ```
-
-Prepare `./config` as in step 1 above first.
 
 ### Release binary
 
@@ -149,25 +148,6 @@ Logs: `journalctl -u improvearr -f`.
 
 **Checking a download.** Each release has a `checksums.txt` (`sha256sum -c checksums.txt --ignore-missing`), and every file carries signed build provenance from GitHub Actions: `gh attestation verify <file> --repo Retalak/improvearr`.
 
-### Build from source (advanced)
-
-Needs Go 1.26 and Node.js 22.
-
-```bash
-git clone https://github.com/Retalak/improvearr.git && cd improvearr
-```
-```bash
-make all                           # builds the UI (web/) and the Go binary into bin/
-```
-```bash
-cp config.example.yml config.yml   # fill in URLs, API keys, download clients
-```
-```bash
-./bin/improvearr -config config.yml
-```
-
-To build the Docker image yourself instead, use `make docker`, or replace `image:` with `build: .` in the compose file and run `docker compose up -d --build`.
-
 ### Upgrading
 
 - **Docker:** `docker compose pull && docker compose up -d`. With a pinned tag, change it to the new version first.
@@ -180,63 +160,39 @@ Check the [changelog](CHANGELOG.md) before upgrading. When a new version changes
 ## Setup
 
 1. **Download client category.** improvearr creates the `improvearr` category in qBittorrent if it's missing. In SABnzbd, create the category yourself. Its folder must be reachable from Sonarr/Radarr's containers, but **don't** set it as the category in any *arr download client.
-2. **Path mappings.** If qBittorrent/SABnzbd see the downloads under a different path than Sonarr/Radarr do, add `path_mappings` to the client. A mapping can be limited to one instance.
-3. **Quality profiles.** Turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS and autobrr pushes on for initial releases.
+2. **Path mappings.** If qBittorrent/SABnzbd see the downloads under a different path than Sonarr/Radarr do, add `path_mappings` to `/config/config.yml` under the respective arr client (see comments in `config.example.yml`). A mapping can be limited to one instance.
+3. **Quality profiles.** Set desired upgrade settings, then turn **Upgrades Allowed** off and set *Media Management → Propers and Repacks* to *Do not upgrade automatically* (see [why](https://github.com/Retalak/improvearr/wiki/How-it-works#why-this-lets-you-turn-upgrades-allowed-off)). Leave RSS and autobrr pushes to the arrs on so they can still download initial releases.
 4. **Hardlinks.** Turn on *Settings → Media Management → Use Hardlinks instead of Copy* in Sonarr/Radarr, so imported torrents keep seeding without taking extra space.
-5. **Sources.** Point improvearr at Prowlarr and/or autobrr (see below). Both are recommended. Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
+5. **Sources.** Point improvearr at Prowlarr, and/or point autobrr at improvearr (see [below](#autobrr)). Both are recommended. Keep `missing: ignore` (the default) so the *arr handles items that have no file yet.
 
 ## Rules
 
-| Rule | What it does | Default | Example |
-|---|---|---|---|
-| `quality_profiles` | Only upgrade items that use one of these quality profiles, matched by name (case-insensitive) or ID. Items without a file are unaffected (see `missing`). `[]` in an instance re-enables every profile. | unset (every profile) | `["HD-1080p", "Ultra-HD", 4]` |
-| `max_upgrades` | Upgrade one episode/movie at most *N* times through improvearr. `0` = unlimited. | `0` | `3` |
-| `repacks_bypass_max_upgrades` | Let propers/repacks of the existing file's quality through even once `max_upgrades` is reached, and don't count them toward it. | `false` | `true` |
-| `delay` | Hold a qualifying upgrade this long, from the first qualifying release for the item, so better releases can replace it. The best release is downloaded when the hold ends. `0` = no hold. | `0` | `6h` |
-| `delay_factor` | Scale `delay` by the quality of the existing file. A file in the profile's top enabled quality (or quality group) gets the full `delay`, one in the bottom enabled quality gets `delay` × `delay_factor`, and those in between are spaced evenly, rounded down to the minute. Only enabled (checked) items count; a single ungrouped quality is one step, and a file in a disabled or unknown quality counts as the bottom. With several files (a season pack) the worst one it would replace counts. The delay is set by the first release that starts the hold. Values above `1` give lower qualities *longer* delays. `0.01`–`10`; `1` = off. The Queue tab shows the factor when you hover over the timer. | `1` | `0.5` (with `delay: 3h` and WEB 1080p / 720p / 480p groups: 3h / 2h 15m / 1h 30m) |
-| `repacks_skip_delay` | Grab propers/repacks of the existing file's quality right away. The schedule and playback gate still apply. | `false` | `true` |
-| `delay_bypass_quality` | Releases at or above this quality (or quality group) in the item's profile skip the delay. Ignored for profiles that don't contain it. `""` turns it off in an instance. | unset (off) | `Bluray-1080p` |
-| `delay_bypass_format_score` | Releases with at least this custom format score skip the delay. With `delay_bypass_quality` also set, a release must meet both. `null` turns it off in an instance. | unset (off) | `1000` |
-| `fallback_delay` | In import mode, releases beaten by a better one in the same hold stay held as fallbacks. When the release that beat them fails because of the download client (it couldn't be added, disappeared from the client, failed there or hit `download_timeout`), wait this long before a fallback takes over its episodes. If it fails or is rejected at import, or is rejected by hand, a fallback takes over at once. `0` = at once. | `15m` | `1h` |
-| `max_hold` | Give up on held releases still blocked (schedule/playback) this long after their delay ended. Time spent waiting for the *arr's own download to finish (see `missing`), or for another release of the same hold, doesn't count. `0` = keep forever. | `0` | `72h` |
-| `schedule.gate` | What the time windows restrict: `import`, `download` or `both`. | `import` | `both` |
-| `schedule.timezone` | IANA timezone the windows are in. | system local time | `Europe/London` |
-| `schedule.windows` | Allowed time windows, each with `start`/`end` (`HH:MM`) and optional `days` (`mon`…`sun`, default every day). A window whose `end` is before its `start` wraps past midnight. No windows = any time. | none (any time) | `[{days: [sat, sun], start: "22:00", end: "06:00"}]` |
-| `playback.enabled` | Ask **Tracearr** whether anyone is watching and **don't replace the file (or push) until they stop**. If Tracearr can't be reached, nothing is imported. | `false` | `true` |
-| `playback.scope` | What counts as "being watched": `item` (that episode/movie), `series` (any episode of the show) or `any` (anything at all). | `item` | `series` |
-| `min_format_score_gain` | Require custom-format-only upgrades to gain at least this many points more than the profile's own minimum increment. | `0` | `100` |
-| `pack_min_upgrade_percent` | A Sonarr season pack must be an upgrade for at least this share of its episodes that have a file (or a first download in Sonarr's queue); episodes with no file don't count. The other episodes keep their files: only the upgraded ones are imported. Rounded up, and always at least one episode. Import mode only: in push mode, and for a single file covering several episodes, every episode must be an upgrade. `1`–`100`; `100` = every episode. | `50` | `75` |
-| `download_timeout` | Fail and blocklist downloads that haven't finished in this time. `0` = never. | `24h` | `12h` |
-| `torrent_timeout_action` | What to do with a torrent that reaches `download_timeout`: `delete` (remove and blocklist it), `delete_if_empty` (remove and blocklist it only if it is stalled at 0%; once anything has downloaded, keep waiting for it to finish) or `none` (keep waiting). Usenet downloads are always removed. | `delete_if_empty` | `delete` |
-| `remove_after_import` | Remove torrents from the client after import instead of letting them seed. Usenet jobs are always removed. | `false` | `true` |
-| `reject_action` | What **Reject** in the UI does to a download improvearr already started: `keep` (leave it in the download client) or `delete` (remove it and its files). | `keep` | `delete` |
-| `missing` | What to do with releases for items that have no file yet: `ignore` (leave them to the *arr's own RSS) or `passthrough` (push them straight to the *arr). With `ignore`, if the *arr is already downloading a first file, releases are judged against that download instead: better ones are held until it has been imported, then re-checked against the new file. | `ignore` | `passthrough` |
-
-Every rule can be set globally under `rules:` and overridden per Sonarr/Radarr instance under that instance's own `rules:`. Durations use Go syntax (`90m`, `6h`, `72h`; there is no `d` unit).
+See [Rules](https://github.com/Retalak/improvearr/wiki/Rules)
 
 ## How it works
 
-How improvearr evaluates, holds, downloads and imports releases, why you can turn *Upgrades Allowed* off in Sonarr/Radarr, and how push mode differs: see [How it works](https://github.com/Retalak/improvearr/wiki/How-it-works) in the wiki.
+See how improvearr evaluates, holds, downloads and imports releases, why you can turn *Upgrades Allowed* off in Sonarr/Radarr, and how push mode differs: [How it works](https://github.com/Retalak/improvearr/wiki/How-it-works).
 
-### Prowlarr polling
+## Prowlarr polling
 
 See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling) in the wiki: what each poll costs your indexers, and how the interval works across restarts.
 
-### autobrr
+## autobrr
 
 Pick one of two options:
 
-- **Sonarr/Radarr action (simplest).** Add a Sonarr or Radarr action, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` (connection test) and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise. With a [`url_base`](#reverse-proxy), include it: `http://improvearr:7979/improvearr/compat/<instance-name>`.
-- **Webhook action.** Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
+### Sonarr/Radarr client (recommended)
+- Under  Settings > Clients, add a Sonarr and/or Radarr client named improvearr Sonarr or improvearr Radarr, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise. With a [`url_base`](#reverse-proxy), include it: `http://improvearr:7979/improvearr/compat/<instance-name>`.
+- Either set up a new filter, or use an existing one with a second action to determine what is sent to improvearr.
+### Webhook action
+- Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
   ```json
   {"release_name":"{{ .TorrentName }}","download_url":"{{ .TorrentUrl }}","magnet":"{{ .MagnetURI }}",
    "indexer":"{{ .Indexer }}","size":"{{ .Size }}","type":"sonarr"}
   ```
   Use `"instance":"<name>"` instead of `"type"` to target a single instance.
 
-Releases sent to improvearr (both autobrr options and `POST /api/v1/releases`) can be up to 64 KiB of JSON. A real release, even one with a long magnet link, is a few KiB. A larger request is refused with `413 Request Entity Too Large`.
-
-### Tracearr
+## Tracearr
 
 Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/public/streams` with `Authorization: Bearer trr_pub_…`. It matches streams by TVDB/TMDB/IMDB ID, falls back to the normalised title, and for TV also checks season/episode.
 
@@ -244,7 +200,7 @@ Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/pu
 
 Start with `dry_run: true` (the example config has it on): improvearr then evaluates and holds releases as usual, but doesn't download, push, import or remove anything on its own. See [Dry run](https://github.com/Retalak/improvearr/wiki/Dry-run) in the wiki for more information.
 
-### Reverse proxy
+## Reverse proxy
 
 On its own subdomain (`improvearr.example.com`), improvearr needs no extra settings. To serve it under a sub path such as `https://example.com/improvearr/`, set `url_base` and have the proxy pass the path through unchanged:
 
@@ -286,6 +242,25 @@ Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does
 - [Config changes](https://github.com/Retalak/improvearr/wiki/Config-changes)
 - [Release history](https://github.com/Retalak/improvearr/wiki/Release-history)
 - [Activity log](https://github.com/Retalak/improvearr/wiki/Activity-log)
+
+## Build from source
+
+Needs Go 1.26 and Node.js 22.
+
+```bash
+git clone https://github.com/Retalak/improvearr.git && cd improvearr
+```
+```bash
+make all                           # builds the UI (web/) and the Go binary into bin/
+```
+```bash
+cp config.example.yml config.yml   # fill in URLs, API keys, download clients
+```
+```bash
+./bin/improvearr -config config.yml
+```
+
+To build the Docker image yourself instead, use `make docker`, or replace `image:` with `build: .` in the compose file and run `docker compose up -d --build`.
 
 ## Known limitations / roadmap
 
