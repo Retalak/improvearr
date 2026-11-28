@@ -148,6 +148,7 @@ tbody.group tr.group-toggle > td { padding: 0 6px 2px; text-align: right; }
 .group-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
 .group-toggle svg.open { transform: rotate(180deg); }
 .tag.pick { background: var(--group); color: var(--bg); font-weight: 600; margin-right: 2px; }
+.tag.owned { background: transparent; color: var(--group, var(--accent)); border: 1px solid var(--group, var(--accent)); text-transform: none; margin-right: 2px; }
 @media (max-width: 700px) { .group-bar { flex-wrap: wrap; } .group-name .sub { display: block; margin-left: 0; } }
 /* Media and timer are shown once in the group header, so soften the repeats. */
 tbody.group tr:not(.group-head) > td:first-child,

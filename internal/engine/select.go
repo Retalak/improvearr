@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/Retalak/improvearr/internal/activity"
+	"github.com/Retalak/improvearr/internal/arr"
 	"github.com/Retalak/improvearr/internal/store"
 )
 
@@ -172,13 +175,16 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 				return err
 			}
 		case picked:
-			c.OwnedIDs = ch.owned
+			c.OwnedIDs, c.OwnedLabel = ch.owned, ""
+			if len(ch.owned) < len(c.ItemIDs) {
+				c.OwnedLabel = episodesLabel(evs[c.ID].parsed.Items, ch.owned)
+			}
 			if dry {
 				reason := action + ownedNote(c)
 				if c.Reason != reason { // once per change, not every tick
 					e.act.Printf(activity.Info, "%s %s", describe(c), reason)
 				}
-				c.OwnedIDs = nil // not saved: nothing was grabbed
+				c.OwnedIDs, c.OwnedLabel = nil, "" // not saved: nothing was grabbed
 				if err := e.setReason(ctx, c, reason); err != nil {
 					return err
 				}
@@ -190,4 +196,35 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		}
 	}
 	return nil
+}
+
+// episodesLabel names the episodes among items with these IDs, joining runs
+// in a season: "S02E01–E02, S02E04".
+func episodesLabel(items []arr.MediaItem, ids []int) string {
+	var eps []arr.MediaItem
+	for _, it := range items {
+		if slices.Contains(ids, it.ID) {
+			eps = append(eps, it)
+		}
+	}
+	slices.SortFunc(eps, func(a, b arr.MediaItem) int {
+		if a.Season != b.Season {
+			return a.Season - b.Season
+		}
+		return a.Episode - b.Episode
+	})
+	var parts []string
+	for i := 0; i < len(eps); {
+		j := i
+		for j+1 < len(eps) && eps[j+1].Season == eps[i].Season && eps[j+1].Episode == eps[j].Episode+1 {
+			j++
+		}
+		part := fmt.Sprintf("S%02dE%02d", eps[i].Season, eps[i].Episode)
+		if j > i {
+			part += fmt.Sprintf("–E%02d", eps[j].Episode)
+		}
+		parts = append(parts, part)
+		i = j + 1
+	}
+	return strings.Join(parts, ", ")
 }

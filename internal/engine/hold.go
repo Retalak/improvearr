@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
@@ -94,11 +95,15 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 	if perItem {
 		return e.grabPerItem(ctx, inst, held, claimed)
 	}
+	if !missing {
+		held = pushOrder(held)
+	}
 	if inst.Config.DryRun {
 		return e.dryRunMark(ctx, inst, held, missing, claimed)
 	}
 
 	covered := map[int64]bool{} // superseded this round by a release that was grabbed
+	var pushed []string
 	for i := range held {
 		c := &held[i]
 		if covered[c.ID] {
@@ -126,6 +131,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		if !done {
 			continue
 		}
+		pushed = append(pushed, c.Title)
 		for id := range itemsOf([]store.Candidate{*c}) {
 			claimed[id] = true
 		}
@@ -135,7 +141,57 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 			}
 		}
 	}
+	if missing || len(pushed) == 0 {
+		return nil
+	}
+	// A pushed release is the *arr's to download. The releases left that share
+	// an episode with it wait until it has left the *arr's queue, then are
+	// re-checked against the result.
+	for _, c := range held {
+		if !covered[c.ID] && overlaps(claimed, c.ItemIDs) {
+			if _, err := e.store.StartQueueWait(ctx, group, now); err != nil {
+				return err
+			}
+			return e.store.SetGroupReason(ctx, group, queueWaitReason(inst, &evaluation{queued: pushed}), now)
+		}
+	}
 	return nil
+}
+
+// pushOrder orders a push-mode group's due releases for processGroup. A
+// release is pushed whole, so the first to go is the one covering the most
+// episodes among those that are the best (or tied for best) for every episode
+// they cover; any others like it that share no episode with it follow. The
+// rest keep store.Held's order (best first).
+func pushOrder(held []store.Candidate) []store.Candidate {
+	better := func(a, b *store.Candidate) int { // >0: a ranks above b
+		if a.QualityRank != b.QualityRank {
+			return a.QualityRank - b.QualityRank
+		}
+		if a.FormatScore != b.FormatScore {
+			return a.FormatScore - b.FormatScore
+		}
+		return a.Revision - b.Revision
+	}
+	best := map[int]*store.Candidate{} // episode -> best release covering it
+	for i := range held {
+		for _, id := range held[i].ItemIDs {
+			if b := best[id]; b == nil || better(&held[i], b) > 0 {
+				best[id] = &held[i]
+			}
+		}
+	}
+	var top, rest []store.Candidate
+	for i := range held {
+		c := &held[i]
+		if slices.ContainsFunc(c.ItemIDs, func(id int) bool { return better(best[id], c) > 0 }) {
+			rest = append(rest, *c)
+		} else {
+			top = append(top, *c)
+		}
+	}
+	slices.SortStableFunc(top, func(a, b store.Candidate) int { return len(b.ItemIDs) - len(a.ItemIDs) })
+	return append(top, rest...)
 }
 
 // pushPlaybackWait applies the playback gate to a release about to be pushed
@@ -267,13 +323,20 @@ func (e *Engine) begin(ctx context.Context, inst *Instance, c *store.Candidate, 
 	return true, e.supersede(ctx, c)
 }
 
-// ownedNote says how many of a release's items it is to import, when that is not all of them.
+// ownedNote says which of a release's items it is to import, when that is not all of them.
 func ownedNote(c *store.Candidate) string {
 	if c.OwnedIDs == nil || len(c.OwnedIDs) >= len(c.ItemIDs) {
 		return ""
 	}
+	if c.OwnedLabel != "" {
+		return fmt.Sprintf(" for %s (%d of its %d episodes)", c.OwnedLabel, len(c.OwnedIDs), len(c.ItemIDs))
+	}
 	return fmt.Sprintf(" for %d of its %d episodes", len(c.OwnedIDs), len(c.ItemIDs))
 }
+
+// pushPickup is how long after a push an empty *arr queue still counts as
+// the pushed release not having shown up yet.
+const pushPickup = 3 * time.Minute
 
 // errQueueWait stops a group's grab: it now waits on the *arr's own download.
 var errQueueWait = errors.New("waiting on the *arr's queue")
@@ -340,6 +403,14 @@ func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, he
 		}
 		return true, e.store.SetGroupReason(ctx, group, queueWaitReason(inst, &evaluation{queued: titles}), now)
 	}
+	// A release just pushed can take a minute to show in the *arr's queue
+	// (it refreshes its downloads about once a minute): an empty queue right
+	// after a push doesn't mean it has landed.
+	if title, ok, err := e.store.RecentlyPushed(ctx, group, now.Add(-pushPickup)); err != nil {
+		return false, err
+	} else if ok {
+		return true, e.store.SetGroupReason(ctx, group, "waiting: "+inst.Config.Name+" is picking up "+title, now)
+	}
 	if err := e.store.EndQueueWait(ctx, group, now); err != nil {
 		return false, err
 	}
@@ -353,11 +424,12 @@ func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, he
 // beats all of them; otherwise releases still waiting out their delay stay
 // held and are re-checked against the result later.
 func (e *Engine) supersede(ctx context.Context, c *store.Candidate) error {
+	reason := "a better release was chosen: " + c.Title
 	if c.Manual {
-		return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), nil)
+		return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), nil, reason)
 	}
 	now := e.now()
-	return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), &now)
+	return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.Owned(), &now, reason)
 }
 
 // push hands a release to the *arr's /release/push endpoint; upgrades are the
@@ -378,7 +450,8 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 		e.act.Printf(activity.Info, "%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
-	c.Status, c.Reason = store.StatusPushed, "pushed to "+inst.Config.Name
+	now := e.now()
+	c.Status, c.Reason, c.DecidedAt = store.StatusPushed, "pushed to "+inst.Config.Name, &now
 	if err := e.store.Save(ctx, c); err != nil {
 		return true, err
 	}
