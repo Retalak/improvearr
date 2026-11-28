@@ -18,7 +18,7 @@ improvearr runs as a single program with a built-in web UI, listening on port `7
 
 - **[Docker Compose](#docker-compose-recommended)** (recommended) or **[docker run](#docker-run)**: images for amd64, arm64 and armv7.
 - **[Release binary](#release-binary)**: Linux (amd64, arm64, armv7), macOS (Intel and Apple Silicon) and Windows (amd64, arm64).
-- **[Build from source](#build-from-source-advanced)**.
+- **[Build from source](#build-from-source)**.
 
 Then [setup](#setup) and start in [dry run](https://github.com/Retalak/improvearr/wiki/Dry-run).
 
