@@ -35,6 +35,7 @@ type fakeSonarr struct {
 	fileID    int    // current episode file
 	fileQual  string // its quality name
 	rejection string // permanent rejection to return from the preview
+	sample    bool   // the preview also lists an unflagged sample for the episode
 	profile   *arr.QualityProfile
 	removed   bool     // the series was deleted: its episodes 404
 	down      bool     // every request fails with 500
@@ -138,12 +139,20 @@ func (f *fakeSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.rejection != "" {
 			rej = append(rej, map[string]any{"reason": f.rejection, "type": "permanent"})
 		}
-		_ = enc.Encode([]any{map[string]any{
-			"path": folder + "/ep.mkv", "name": "ep.mkv", "series": map[string]any{"id": 1},
-			"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname, revisionFor(name)),
-			"languages": []any{map[string]any{"id": 1, "name": "English"}}, "customFormatScore": scoreFor(name),
-			"rejections": rej,
-		}})
+		file := func(base string, size int64) map[string]any {
+			return map[string]any{
+				"path": folder + "/" + base, "name": base, "size": size, "series": map[string]any{"id": 1},
+				"episodes": []any{map[string]any{"id": 10}}, "quality": qualityJSON(qid, qname, revisionFor(name)),
+				"languages": []any{map[string]any{"id": 1, "name": "English"}}, "customFormatScore": scoreFor(name),
+				"rejections": rej,
+			}
+		}
+		items := []any{}
+		if f.sample { // listed first so the guard, not the order, picks the full file
+			items = append(items, file("ep.sample.mkv", 40<<20))
+		}
+		items = append(items, file("ep.mkv", 2<<30))
+		_ = enc.Encode(items)
 	case r.URL.Path == "/api/v3/command" && r.Method == http.MethodPost:
 		var body struct {
 			Files      []arr.ImportFile `json:"files"`
@@ -329,6 +338,27 @@ func TestImportModeFullLifecycle(t *testing.T) {
 	}
 	if len(h.sonarr.pushed) != 0 {
 		t.Fatal("import mode must not use release/push")
+	}
+}
+
+// A sample the *arr did not flag is skipped in favour of the full file for the
+// same episode, and only one file is sent to the import.
+func TestImportSkipsUnflaggedSample(t *testing.T) {
+	ctx := context.Background()
+	h := setup(t, "import", config.Rules{}, nil)
+	h.sonarr.sample = true
+
+	c := h.submit(t, "Show.S01E02.1080p.WEB-DL")
+	h.e.Tick(ctx)
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	if len(h.sonarr.imports) != 1 || len(h.sonarr.imports[0]) != 1 ||
+		filepath.Base(h.sonarr.imports[0][0].Path) != "ep.mkv" {
+		t.Fatalf("expected only ep.mkv imported, got %+v", h.sonarr.imports)
+	}
+	got := h.get(t, c.ID)
+	if !strings.Contains(got.ImportPlan, "ep.sample.mkv: smaller duplicate of ep.mkv") {
+		t.Fatalf("expected the sample recorded as skipped, got plan %s", got.ImportPlan)
 	}
 }
 
