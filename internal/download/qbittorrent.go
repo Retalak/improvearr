@@ -175,6 +175,22 @@ func (q *qbittorrent) Add(ctx context.Context, r Release) (string, error) {
 		}
 		fields["urls"] = magnet
 	}
+	// qBittorrent won't add a torrent twice (older versions even answer "Ok."),
+	// so a torrent it already has would be tracked as improvearr's own.
+	var have []qbTorrent
+	if err := q.do(ctx, http.MethodGet, "/api/v2/torrents/info?hashes="+url.QueryEscape(hash), nil, &have); err != nil {
+		return "", err
+	}
+	if len(have) > 0 {
+		if have[0].Category == q.category {
+			return hash, nil // improvearr's own, e.g. kept after an earlier attempt
+		}
+		cat := have[0].Category
+		if cat == "" {
+			cat = "none"
+		}
+		return "", fmt.Errorf("%w: qbittorrent has this torrent in category %q", ErrAlreadyInClient, cat)
+	}
 	body := func() (io.Reader, string) {
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
@@ -197,6 +213,7 @@ func (q *qbittorrent) Add(ctx context.Context, r Release) (string, error) {
 type qbTorrent struct {
 	Hash        string  `json:"hash"`
 	Name        string  `json:"name"`
+	Category    string  `json:"category"`
 	State       string  `json:"state"`
 	Progress    float64 `json:"progress"`
 	ContentPath string  `json:"content_path"`
