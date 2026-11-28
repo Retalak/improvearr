@@ -14,13 +14,13 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 ## Installing
 
-improvearr runs as a single program with a built-in web UI, listening on port `7979`. It keeps its settings in `config.yml` and its state in an SQLite database (`improvearr.db`) next to it. Pick one of these:
+improvearr runs as a single program with a built-in web UI, listening on port `7979` by default (configurable). It keeps its settings in `config.yml` and its state in an SQLite database (`improvearr.db`) next to it. Pick one of these:
 
 - **[Docker Compose](#docker-compose-recommended)** (recommended) or **[docker run](#docker-run)**: images for amd64, arm64 and armv7.
 - **[Release binary](#release-binary)**: Linux (amd64, arm64, armv7), macOS (Intel and Apple Silicon) and Windows (amd64, arm64).
 - **[Build from source](#build-from-source)**.
 
-Then [setup](#setup) and start in [dry run](https://github.com/Retalak/improvearr/wiki/Dry-run).
+Then follow the instructions in [setup](#setup). Make sure to start in [dry run](https://github.com/Retalak/improvearr/wiki/Dry-run) while still configuring.
 
 ### Docker
 
@@ -173,11 +173,11 @@ Rules can be configured through the web UI, or through config.yml. Every rule ca
 
 ## How it works
 
-See how improvearr evaluates, holds, downloads and imports releases, why you can turn *Upgrades Allowed* off in Sonarr/Radarr, and how push mode differs: [How it works](https://github.com/Retalak/improvearr/wiki/How-it-works).
+See how improvearr evaluates, holds, downloads and imports releases, and why it works: [How it works](https://github.com/Retalak/improvearr/wiki/How-it-works).
 
 ## Prowlarr polling
 
-See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling) in the wiki: what each poll costs your indexers, and how the polling interval works.
+It is important not to overload your trackers by polling Prowlarr too often. You risk getting rate-limited or possibly banned on some trackers if you poll them too often. See [Prowlarr polling](https://github.com/Retalak/improvearr/wiki/Prowlarr-polling).
 
 ## autobrr
 
@@ -185,8 +185,9 @@ Pick one of two options:
 
 ### Sonarr/Radarr client (recommended)
 - Under  Settings > Clients, add a Sonarr and/or Radarr client named improvearr Sonarr or improvearr Radarr, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise. With a [`url_base`](#reverse-proxy), include it: `http://improvearr:7979/improvearr/compat/<instance-name>`.
-- Either set up a new filter, or use an existing one with a second action to determine what is sent to improvearr.
+- Then, either set up a new filter, or use an existing one with a second action to send releases to improvearr for consideration.
 ### Webhook action
+As an alternative to the above, you can just use a Webhook action in your filter:
 - Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
   ```json
   {"release_name":"{{ .TorrentName }}","download_url":"{{ .TorrentUrl }}","magnet":"{{ .MagnetURI }}",
@@ -196,7 +197,7 @@ Pick one of two options:
 
 ## Tracearr
 
-Create a public API key in Tracearr (Settings). improvearr calls `GET /api/v2/public/streams` with `Authorization: Bearer trr_pub_…`. It matches streams by TVDB/TMDB/IMDB ID, falls back to the normalised title, and for TV also checks season/episode.
+Create a public API key (`trr_pub_...`) in Tracearr (Settings). improvearr calls `GET /api/v2/public/streams` with `Authorization: Bearer trr_pub_…`. It matches streams by TVDB/TMDB/IMDB ID, falls back to the normalised title, and for TV also checks season/episode.
 
 ## Dry run
 
