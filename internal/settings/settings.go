@@ -330,17 +330,7 @@ const placeholderPrefix, placeholderSuffix = "<secret:", ">"
 
 func isSecretPath(path []string) bool {
 	for _, p := range secretPaths {
-		if len(p) != len(path) {
-			continue
-		}
-		ok := true
-		for i := range p {
-			if p[i] != "*" && p[i] != path[i] {
-				ok = false
-				break
-			}
-		}
-		if ok {
+		if matchPath(p, path) {
 			return true
 		}
 	}
@@ -396,23 +386,117 @@ func Mask(doc *yaml.Node) *yaml.Node {
 
 // Unmask replaces the placeholders in doc with the secrets they name in old
 // (the file as it was when the placeholders were handed out).
-func Unmask(doc, old *yaml.Node) error {
-	return walkScalars(doc, nil, func(path []string, n *yaml.Node) error {
+//
+// A placeholder only resolves into the same kind of field it was handed out
+// for (a Sonarr API key into a Sonarr API key, at any list position, so
+// entries can be renamed, moved and deleted), and only while its entry still
+// has the URL the secret was saved with. Otherwise anyone who can edit the
+// settings could have a saved secret sent to a server of their choosing, by
+// placing its placeholder next to a URL of their own.
+func Unmask(doc, old *yaml.Node) error { return unmask(doc, old, nil) }
+
+// Entry kinds, as UnmaskEntry and the Settings page's connection tests name them.
+const (
+	EntrySonarr         = "sonarr"
+	EntryRadarr         = "radarr"
+	EntryDownloadClient = "download_client"
+	EntryProwlarr       = "prowlarr"
+	EntryTracearr       = "tracearr"
+)
+
+// entryPaths is where each kind of entry is in the document. "0" stands for
+// any list position.
+var entryPaths = map[string][]string{
+	EntrySonarr:         {"sonarr", "0"},
+	EntryRadarr:         {"radarr", "0"},
+	EntryDownloadClient: {"download_clients", "0"},
+	EntryProwlarr:       {"prowlarr"},
+	EntryTracearr:       {"tracearr"},
+}
+
+// UnmaskEntry is Unmask for a single entry of the document (an instance,
+// download client, Prowlarr or Tracearr) of the given kind, as the Settings
+// page sends one to test it.
+func UnmaskEntry(entry, old *yaml.Node, kind string) error {
+	prefix, ok := entryPaths[kind]
+	if !ok {
+		return Invalid(fmt.Errorf("unknown entry type %q", kind))
+	}
+	return unmask(entry, old, prefix)
+}
+
+// unmask unmasks doc, which sits at prefix in the whole document.
+func unmask(doc, old *yaml.Node, prefix []string) error {
+	return walkScalars(doc, nil, func(rel []string, n *yaml.Node) error {
 		v := n.Value
 		if n.Kind != yaml.ScalarNode || !strings.HasPrefix(v, placeholderPrefix) || !strings.HasSuffix(v, placeholderSuffix) {
 			return nil
 		}
+		path := append(append([]string{}, prefix...), rel...)
+		where := strings.Join(rel, ".")
+		if where == "" {
+			where = strings.Join(path, ".")
+		}
 		ref := strings.Split(strings.TrimSuffix(strings.TrimPrefix(v, placeholderPrefix), placeholderSuffix), ".")
 		if !isSecretPath(ref) {
-			return Invalid(fmt.Errorf("%s: %q is not a saved secret", strings.Join(path, "."), v))
+			return Invalid(fmt.Errorf("%s: %q is not a saved secret", where, v))
+		}
+		if !sameSecretField(path, ref) {
+			return Invalid(fmt.Errorf("%s: %q is a different setting's secret; enter it again", where, v))
 		}
 		src := lookup(old, ref)
 		if src == nil || src.Kind != yaml.ScalarNode {
-			return Invalid(fmt.Errorf("%s: the saved secret it refers to is gone; enter it again", strings.Join(path, ".")))
+			return Invalid(fmt.Errorf("%s: the saved secret it refers to is gone; enter it again", where))
+		}
+		// The entry's URL, here and where the secret was saved.
+		if newURL, oldURL := entryURL(lookup(doc, rel[:len(rel)-1])), entryURL(lookup(old, ref[:len(ref)-1])); !strings.EqualFold(newURL, oldURL) {
+			return Invalid(fmt.Errorf("%s: the URL changed, so the saved secret isn't sent to it; enter it again", where))
 		}
 		n.Value, n.Tag, n.Style = src.Value, "!!str", src.Style
 		return nil
 	})
+}
+
+// sameSecretField reports whether path and ref are the same secret field,
+// list positions aside.
+func sameSecretField(path, ref []string) bool {
+	for _, p := range secretPaths {
+		if matchPath(p, path) {
+			return matchPath(p, ref)
+		}
+	}
+	return false
+}
+
+func matchPath(pattern, path []string) bool {
+	if len(pattern) != len(path) {
+		return false
+	}
+	for i := range pattern {
+		if pattern[i] == "*" {
+			if _, err := strconv.Atoi(path[i]); err != nil {
+				return false
+			}
+		} else if pattern[i] != path[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// entryURL is the url setting of an entry, normalized; "" if it has none.
+func entryURL(entry *yaml.Node) string {
+	if entry == nil || entry.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(entry.Content); i += 2 {
+		if resolve(entry.Content[i]).Value == "url" {
+			if u := resolve(entry.Content[i+1]); u != nil && u.Kind == yaml.ScalarNode {
+				return strings.TrimRight(strings.TrimSpace(u.Value), "/")
+			}
+		}
+	}
+	return ""
 }
 
 func lookup(n *yaml.Node, path []string) *yaml.Node {

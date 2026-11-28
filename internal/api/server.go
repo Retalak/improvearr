@@ -10,9 +10,11 @@ import (
 	"html"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +41,10 @@ type Server struct {
 	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
 	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
 	login    *auth.Manager            // set by SetLogin; nil = no login (the UI is open)
+	limiter  *auth.Limiter            // failed sign-ins per client
+
+	refusedHosts sync.Map     // host names refused by checkHost, for logging each once
+	refusedCount atomic.Int32 // entries in refusedHosts
 }
 
 // SetLogin sets the UI login. Without one the UI is open to anyone. Call it
@@ -51,7 +57,7 @@ type Settings interface {
 	Settings(ctx context.Context) (*settings.Snapshot, error)
 	SaveSettings(ctx context.Context, doc []byte, version string) (*settings.Result, error)
 	RegenerateAPIKey(ctx context.Context) (string, error)
-	DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error
+	DecodeSettingsEntity(ctx context.Context, kind string, doc []byte, out any) error
 }
 
 // SetSettings lets the Settings page edit the config through st. Call it
@@ -59,7 +65,8 @@ type Settings interface {
 func (s *Server) SetSettings(st Settings) { s.settings = st }
 
 func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
-	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
+	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{}),
+		limiter: auth.NewLimiter(loginMaxFailures, loginWindow)}
 	s.cfg.Store(cfg)
 	return s
 }
@@ -114,7 +121,39 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /setup", s.setupForm)
 	mux.HandleFunc("GET /", s.serveUI)
-	return withBase(s.cfg.Load().Server.URLBase, s.auth(mux))
+	return s.checkHost(crossOriginProtection(withBase(s.cfg.Load().Server.URLBase, s.auth(mux))))
+}
+
+// checkHost refuses requests for a host name that isn't in
+// server.allowed_hosts (see config.HostAllowed), which is what a DNS
+// rebinding attack sends.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if config.HostAllowed(s.cfg.Load().Server.AllowedHosts, r.Host) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Each refused host is logged once (up to 100), so a misconfigured
+		// client doesn't flood the log.
+		if _, seen := s.refusedHosts.LoadOrStore(r.Host, true); !seen && s.refusedCount.Add(1) <= 100 {
+			s.log.Warn("request refused: host name not in server.allowed_hosts", "host", r.Host, "remote", r.RemoteAddr)
+		}
+		http.Error(w, fmt.Sprintf("improvearr isn't set up to be reached as %q: add it to server.allowed_hosts in config.yml", r.Host),
+			http.StatusMisdirectedRequest)
+	})
+}
+
+// crossOriginProtection refuses requests that change something (POST, PUT
+// and so on) when a browser sends them from another site. Without it, any
+// web page could post the setup form and turn the login off, or sign the
+// browser out. Requests from other programs (autobrr, scripts) send none of
+// the headers it reads, and are let through.
+func crossOriginProtection(next http.Handler) http.Handler {
+	p := http.NewCrossOriginProtection()
+	p.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+	}))
+	return p.Handler(next)
 }
 
 // withBase serves next under the sub path base (server.url_base), so routes
@@ -150,9 +189,15 @@ func withBase(base string, next http.Handler) http.Handler {
 // Until a login is set up, the UI shows the setup page instead (setup.go).
 func (s *Server) auth(next http.Handler) http.Handler {
 	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-	basicOK := func(r *http.Request) bool {
-		u, p, ok := r.BasicAuth()
-		return ok && s.login.Check(u, p)
+	// basicOK checks a basic auth header, if r has one. tooMany is set when
+	// its client has failed to sign in too often lately.
+	basicOK := func(r *http.Request) (ok, tooMany bool) {
+		u, p, has := r.BasicAuth()
+		if !has || s.login.Mode() != auth.Enabled {
+			return false, false
+		}
+		ok, wait := s.checkLogin(r, u, p)
+		return ok, wait > 0
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.cfg.Load().Server
@@ -162,11 +207,18 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			if key == "" {
 				key = r.URL.Query().Get("apikey")
 			}
-			if (key != "" && eq(key, srv.APIKey)) || basicOK(r) {
+			if key != "" && eq(key, srv.APIKey) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
+			switch ok, tooMany := basicOK(r); {
+			case ok:
+				next.ServeHTTP(w, r)
+			case tooMany:
+				writeErr(w, http.StatusTooManyRequests, errors.New("too many failed sign-ins; try again later"))
+			default:
+				writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
+			}
 			return
 		}
 		switch s.login.Mode() {
@@ -185,8 +237,15 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			http.Error(w, "set up a login first", http.StatusUnauthorized)
 			return
 		}
-		if sessionOK(r, srv, s.login.Secret()) || basicOK(r) ||
-			(r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout")) {
+		if r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.sessionOK(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if ok, _ := basicOK(r); ok {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -406,12 +465,46 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errors.New(`"config" must be an object`))
 		return
 	}
+	if err := checkAllowedHosts(req.Config, r.Host); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
 	res, err := s.settings.SaveSettings(r.Context(), req.Config, req.Version)
 	if err != nil {
 		settingsErr(w, err)
 		return
 	}
 	writeJSON(w, 200, res)
+}
+
+// checkAllowedHosts refuses a settings document whose server.allowed_hosts
+// would refuse host, the name this request reached improvearr by: saving it
+// would lock the page that saves it out.
+func checkAllowedHosts(doc json.RawMessage, host string) error {
+	var d struct {
+		Server struct {
+			AllowedHosts []string `json:"allowed_hosts"`
+		} `json:"server"`
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		return nil // not this check's to report: saving rejects it
+	}
+	hosts, err := config.NormalizeAllowedHosts(d.Server.AllowedHosts)
+	if err != nil {
+		return nil // likewise
+	}
+	if !config.HostAllowed(hosts, host) {
+		return fmt.Errorf("server.allowed_hosts doesn't include %q, the name this page reached improvearr by: "+
+			"add it, or this page would be locked out", hostOnly(host))
+	}
+	return nil
+}
+
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }
 
 // getAPIKey returns the API key in use, for the Settings page's reveal button.
@@ -464,6 +557,30 @@ func (s *Server) submitTo(ctx context.Context, instance, kind string, rel engine
 	return out, errors.Join(errs...)
 }
 
+// maxReleaseBody caps a release submitted by a source (the generic API,
+// autobrr's webhook and the Sonarr/Radarr push compat endpoint). A release
+// is a few short fields; even a magnet link with a hundred trackers is about
+// 15 KiB, so this leaves room while stopping a client from making the
+// server buffer an endless body.
+const maxReleaseBody = 64 << 10
+
+// decodeRelease decodes a release request's JSON body into v. It writes the
+// error response and returns false if the body is too large (413) or not
+// valid JSON (400).
+func decodeRelease(w http.ResponseWriter, r *http.Request, v any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxReleaseBody)).Decode(v)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &tooLarge):
+		writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("request body is larger than %d KiB", maxReleaseBody>>10))
+	default:
+		writeErr(w, http.StatusBadRequest, err)
+	}
+	return false
+}
+
 type releaseRequest struct {
 	engine.Release
 	Instance string `json:"instance"`
@@ -472,8 +589,7 @@ type releaseRequest struct {
 
 func (s *Server) submitRelease(w http.ResponseWriter, r *http.Request) {
 	var req releaseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &req) {
 		return
 	}
 	if req.Source == "" {
@@ -502,8 +618,7 @@ func (s *Server) autobrrWebhook(w http.ResponseWriter, r *http.Request) {
 		Instance    string          `json:"instance"`
 		Type        string          `json:"type"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &p) {
 		return
 	}
 	size, _ := strconv.ParseInt(strings.Trim(string(p.Size), `"`), 10, 64)
@@ -525,8 +640,7 @@ func (s *Server) autobrrWebhook(w http.ResponseWriter, r *http.Request) {
 // improvearr's key.
 func (s *Server) compatPush(w http.ResponseWriter, r *http.Request) {
 	var p arr.PushRelease
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeErr(w, 400, err)
+	if !decodeRelease(w, r, &p) {
 		return
 	}
 	inst := r.PathValue("instance")

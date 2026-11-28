@@ -81,7 +81,9 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("UI login set up", "remote", r.RemoteAddr)
 		s.act.Printf(activity.Info, "web UI login set up")
-		s.startSession(w, r)
+		if err := s.startSession(w, r); err != nil {
+			s.log.Error("starting a UI session", "err", err)
+		}
 	case "skip":
 		if r.PostFormValue("ack") == "" {
 			s.setupPage(w, srv, next, "Tick the box to confirm that improvearr is protected another way.", true)
@@ -132,10 +134,16 @@ func (s *Server) readLoginRequest(w http.ResponseWriter, r *http.Request) (*logi
 		writeErr(w, 400, err)
 		return nil, false
 	}
-	if s.loginEnabled() && !s.login.Check(req.CurrentUsername, req.CurrentPassword) {
-		s.log.Warn("login change refused: wrong current username or password", "remote", r.RemoteAddr)
-		writeErr(w, http.StatusForbidden, errors.New("The current username or password is wrong."))
-		return nil, false
+	if s.loginEnabled() {
+		switch ok, wait := s.checkLogin(r, req.CurrentUsername, req.CurrentPassword); {
+		case wait > 0:
+			writeErr(w, http.StatusTooManyRequests, errors.New(tooManyMessage(wait)))
+			return nil, false
+		case !ok:
+			s.log.Warn("login change refused: wrong current username or password", "remote", r.RemoteAddr)
+			writeErr(w, http.StatusForbidden, errors.New("The current username or password is wrong."))
+			return nil, false
+		}
 	}
 	return &req, true
 }
@@ -167,7 +175,9 @@ func (s *Server) putLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("UI login "+what+" from the web UI", "remote", r.RemoteAddr)
 	s.act.Printf(activity.Info, "web UI login %s; other browsers are signed out", what)
-	s.startSession(w, r)
+	if err := s.startSession(w, r); err != nil {
+		s.log.Error("starting a UI session", "err", err)
+	}
 	writeJSON(w, 200, map[string]any{"mode": s.login.Mode()})
 }
 

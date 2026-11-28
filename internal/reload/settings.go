@@ -119,17 +119,19 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 	return &settings.Result{Version: version(out), Changes: changes, Restart: restart}, nil
 }
 
-// writeConfig replaces the config file with data, keeping its permissions.
-// It writes a temporary file next to it and renames it into place, so the
+// ConfigFileMode is config.yml's permissions: it holds the services' API
+// keys and passwords, so only improvearr's user can read it.
+const ConfigFileMode = 0o600
+
+// writeConfig replaces the config file with data, readable only by
+// improvearr's user (ConfigFileMode). It writes a temporary file next to it and renames it into place, so the
 // watcher never reads it half written. When the file is bind-mounted on its
 // own (Docker), a rename can't replace it and it is overwritten in place.
 // The previous content is kept as <path>.bak.
 func writeConfig(path string, prev, data []byte) error {
-	mode := os.FileMode(0o600)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
+	mode := os.FileMode(ConfigFileMode)
 	_ = os.WriteFile(path+".bak", prev, mode) // best effort: the directory may be read-only
+	_ = os.Chmod(path+".bak", mode)           // WriteFile keeps an existing file's mode
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err == nil {
 		name := tmp.Name()
@@ -148,7 +150,11 @@ func writeConfig(path string, prev, data []byte) error {
 		}
 		os.Remove(name)
 	}
-	return os.WriteFile(path, data, mode)
+	if err := os.WriteFile(path, data, mode); err != nil {
+		return err
+	}
+	_ = os.Chmod(path, mode) // best effort: a bind-mounted file may belong to another user
+	return nil
 }
 
 // RegenerateAPIKey replaces the API key saved in the database with a new one
@@ -188,9 +194,11 @@ func (r *Reloader) RegenerateAPIKey(ctx context.Context) (string, error) {
 
 // DecodeSettingsEntity decodes one entry of the Settings page's document (an
 // instance, download client, Prowlarr or Tracearr, as JSON) into out, a
-// pointer to its config type. Secret placeholders in it are replaced with the
-// secrets saved in config.yml, so an entry can be tested before it is saved.
-func (r *Reloader) DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error {
+// pointer to its config type. kind is what the entry is (settings.EntrySonarr
+// and so on). Secret placeholders in it are replaced with the secrets saved in
+// config.yml (see settings.UnmaskEntry), so an entry can be tested before it
+// is saved.
+func (r *Reloader) DecodeSettingsEntity(ctx context.Context, kind string, doc []byte, out any) error {
 	r.mu.Lock()
 	raw, err := os.ReadFile(r.Path)
 	r.mu.Unlock()
@@ -205,7 +213,7 @@ func (r *Reloader) DecodeSettingsEntity(ctx context.Context, doc []byte, out any
 	if err != nil {
 		return settings.Invalid(fmt.Errorf("not valid JSON: %w", err))
 	}
-	if err := settings.Unmask(n, old); err != nil {
+	if err := settings.UnmaskEntry(n, old, kind); err != nil {
 		return err
 	}
 	if err := n.Decode(out); err != nil {

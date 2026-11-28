@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -191,7 +193,30 @@ CREATE TABLE IF NOT EXISTS state (
 );
 `
 
+// FileMode is the database file's permissions: it holds the login hash, the
+// API key and the session list, so only improvearr's user can read it.
+const FileMode = 0o600
+
 func Open(path string) (*Store, error) {
+	// Create the file with these permissions before SQLite does (with its
+	// default 0644), and tighten a file made by an earlier version. SQLite
+	// gives the -wal and -shm files the database file's permissions. Best
+	// effort: the file may belong to another user. A file improvearr can't
+	// write is reported here, as SQLite's own error doesn't say why.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		flag := os.O_RDWR
+		if suffix == "" {
+			flag |= os.O_CREATE
+		}
+		f, err := os.OpenFile(path+suffix, flag, FileMode)
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, fmt.Errorf("opening the database: %w", err)
+		}
+		if err == nil {
+			_ = f.Chmod(FileMode)
+			_ = f.Close()
+		}
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err

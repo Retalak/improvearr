@@ -4,7 +4,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"html"
+	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -37,46 +40,67 @@ func sessionKey(srv config.Server, secret string) []byte {
 	return h.Sum(nil)
 }
 
-func sessionMAC(srv config.Server, secret, expires string) string {
+func sessionMAC(srv config.Server, secret, payload string) string {
 	m := hmac.New(sha256.New, sessionKey(srv, secret))
-	m.Write([]byte(expires))
+	m.Write([]byte(payload))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// newSession returns a session cookie value that is valid until expires.
-func newSession(srv config.Server, secret string, expires time.Time) string {
-	exp := strconv.FormatInt(expires.Unix(), 10)
-	return exp + "." + sessionMAC(srv, secret, exp)
+// newSession returns the cookie value for session id, valid until expires:
+// "<expires>.<id>.<mac>".
+func newSession(srv config.Server, secret, id string, expires time.Time) string {
+	payload := strconv.FormatInt(expires.Unix(), 10) + "." + id
+	return payload + "." + sessionMAC(srv, secret, payload)
 }
 
-// sessionOK reports whether r carries an unexpired session cookie signed
-// for the current login.
-func sessionOK(r *http.Request, srv config.Server, secret string) bool {
+// sessionID returns the ID of the session r's cookie names, if the cookie is
+// unexpired and signed for the current login. The session may have ended
+// since: see auth.Manager.SessionValid.
+func sessionID(r *http.Request, srv config.Server, secret string) (string, bool) {
 	if secret == "" {
-		return false
+		return "", false
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return false
+		return "", false
 	}
-	exp, mac, ok := strings.Cut(c.Value, ".")
-	if !ok {
-		return false
+	i := strings.LastIndexByte(c.Value, '.')
+	if i < 0 {
+		return "", false
+	}
+	payload, mac := c.Value[:i], c.Value[i+1:]
+	exp, id, ok := strings.Cut(payload, ".")
+	if !ok || id == "" {
+		return "", false
 	}
 	unix, err := strconv.ParseInt(exp, 10, 64)
 	if err != nil || time.Now().Unix() >= unix {
-		return false
+		return "", false
 	}
-	return hmac.Equal([]byte(mac), []byte(sessionMAC(srv, secret, exp)))
+	if !hmac.Equal([]byte(mac), []byte(sessionMAC(srv, secret, payload))) {
+		return "", false
+	}
+	return id, true
 }
 
-// startSession signs the browser in with a session cookie for the current login.
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
+// sessionOK reports whether r carries the cookie of a session that is
+// signed for the current login and has not ended.
+func (s *Server) sessionOK(r *http.Request) bool {
+	id, ok := sessionID(r, s.cfg.Load().Server, s.login.Secret())
+	return ok && s.login.SessionValid(id)
+}
+
+// startSession signs the browser in with a new session for the current login.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request) error {
 	srv := s.cfg.Load().Server
 	expires := time.Now().Add(sessionMaxAge)
+	id, err := s.login.NewSession(r.Context(), expires)
+	if err != nil {
+		return err
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
-		Value:    newSession(srv, s.login.Secret(), expires),
+		Value:    newSession(srv, s.login.Secret(), id, expires),
 		Path:     cookiePath(srv),
 		Expires:  expires,
 		MaxAge:   int(sessionMaxAge / time.Second),
@@ -84,6 +108,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 		Secure:   secureRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
+	return nil
 }
 
 // cookiePath scopes the session cookie to improvearr's own paths.
@@ -112,17 +137,77 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, p := r.PostFormValue("username"), r.PostFormValue("password")
-	if !s.login.Check(u, p) {
-		s.log.Warn("UI login failed", "remote", r.RemoteAddr)
+	switch ok, wait := s.checkLogin(r, u, p); {
+	case wait > 0:
+		s.loginPageCode(w, http.StatusTooManyRequests, srv, next, tooManyMessage(wait))
+		return
+	case !ok:
 		s.loginPage(w, srv, next, "Wrong username or password.")
 		return
 	}
-	s.startSession(w, r)
+	if err := s.startSession(w, r); err != nil {
+		s.log.Error("starting a UI session", "err", err)
+		s.loginPageCode(w, http.StatusInternalServerError, srv, next, "Couldn't sign in: "+err.Error())
+		return
+	}
 	http.Redirect(w, r, srv.URLBase+next, http.StatusSeeOther)
+}
+
+// Failed sign-ins allowed per client address (see auth.Limiter).
+const (
+	loginMaxFailures = 10
+	loginWindow      = 15 * time.Minute
+)
+
+// checkLogin checks a username and password sent by r's client, unless that
+// client has failed too often lately: then wait is how long until it may
+// try again, and nothing is checked.
+func (s *Server) checkLogin(r *http.Request, user, pass string) (ok bool, wait time.Duration) {
+	if s.login.KnownWrong(user, pass) {
+		return false, 0 // the same wrong credentials again: not a new guess
+	}
+	client := clientAddr(r)
+	if allowed, wait := s.limiter.Allow(client); !allowed {
+		s.log.Warn("UI login refused: too many failed attempts", "remote", r.RemoteAddr)
+		return false, max(wait, time.Second)
+	}
+	if !s.login.Check(user, pass) {
+		s.limiter.Fail(client)
+		s.log.Warn("UI login failed", "remote", r.RemoteAddr)
+		return false, 0
+	}
+	s.limiter.Succeed(client)
+	return true, 0
+}
+
+// clientAddr is the address r came from, without its port. Behind a reverse
+// proxy it is the proxy's: X-Forwarded-For is not used, as any client could
+// set it to dodge the limit.
+func clientAddr(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func tooManyMessage(wait time.Duration) string {
+	mins := int(math.Ceil(wait.Minutes()))
+	unit := "minutes"
+	if mins == 1 {
+		unit = "minute"
+	}
+	return fmt.Sprintf("Too many failed sign-ins. Try again in %d %s.", mins, unit)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	srv := s.cfg.Load().Server
+	if id, ok := sessionID(r, srv, s.login.Secret()); ok {
+		if err := s.login.EndSession(r.Context(), id); err != nil {
+			s.log.Error("ending a UI session", "err", err)
+			http.Error(w, "couldn't sign out: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",
@@ -145,6 +230,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // it fires no focus event and their autofill menu (e.g. Proton Pass's) never
 // opens. The setup page leaves it out for the same reason.
 func (s *Server) loginPage(w http.ResponseWriter, srv config.Server, next, msg string) {
+	s.loginPageCode(w, http.StatusUnauthorized, srv, next, msg)
+}
+
+func (s *Server) loginPageCode(w http.ResponseWriter, code int, srv config.Server, next, msg string) {
 	body := `<form method="post" action="` + html.EscapeString(srv.URLBase+"/login") + `">
 <h1>improve<span>arr</span></h1>` + errorHTML(msg) + `
 <label>Username<input name="username" autocomplete="username" required></label>
@@ -152,7 +241,7 @@ func (s *Server) loginPage(w http.ResponseWriter, srv config.Server, next, msg s
 <input type="hidden" name="next" value="` + html.EscapeString(next) + `">
 <button type="submit">Sign in</button>
 </form>`
-	writeAuthPage(w, http.StatusUnauthorized, "sign in", body)
+	writeAuthPage(w, code, "sign in", body)
 }
 
 func errorHTML(msg string) string {

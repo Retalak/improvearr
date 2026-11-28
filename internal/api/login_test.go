@@ -185,8 +185,12 @@ func TestSessionExpires(t *testing.T) {
 	s, _ := newLoginServer(t, "")
 	srv := s.cfg.Load().Server
 	req := httptest.NewRequest("GET", "/", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: newSession(srv, s.login.Secret(), time.Now().Add(-time.Minute))})
-	if sessionOK(req, srv, s.login.Secret()) {
+	id, err := s.login.NewSession(context.Background(), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: newSession(srv, s.login.Secret(), id, time.Now().Add(-time.Minute))})
+	if s.sessionOK(req) {
 		t.Error("expired session accepted")
 	}
 }

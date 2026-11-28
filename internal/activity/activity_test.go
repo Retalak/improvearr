@@ -145,3 +145,20 @@ func TestReconfigure(t *testing.T) {
 		t.Fatal("failed reconfigure should keep the current file")
 	}
 }
+
+// The log is readable only by improvearr's user, including a file an
+// earlier version created as 0644.
+func TestLogFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "improvearr.log")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("log mode %v, want 0600", fi.Mode().Perm())
+	}
+}
