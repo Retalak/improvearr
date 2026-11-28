@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to improvearr are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). While improvearr is below 1.0, a minor version (0.2, 0.3, ...) may include breaking changes; they are listed under **Changed** with what to do.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-28
+
+The first release. improvearr is beta software: start with `dry_run: true` and keep backups.
+
+### Added
+
+- Upgrade evaluation for **Sonarr** and **Radarr** against your existing quality profiles, cutoffs and custom format scores, using the *arr's own parse and manual-import checks, including propers/repacks and the *arr's queue.
+- Release sources: **Prowlarr** polling and **autobrr** (a Sonarr/Radarr-compatible endpoint or a webhook), plus `POST /api/v1/releases`.
+- **Import mode** (downloads through improvearr's own qBittorrent or SABnzbd category, then a manual import) and **push mode** (`/api/v3/release/push`).
+- Rules, set globally and per instance: `quality_profiles`, `max_upgrades`, `delay` and `delay_factor`, delay bypasses by quality and format score, `fallback_delay`, `max_hold`, time-window `schedule`, **Tracearr** `playback` gate, `min_format_score_gain`, `pack_min_upgrade_percent` for season packs, download timeouts, `remove_after_import`, `reject_action` and `missing`.
+- Holds that collect releases for the same episodes or movie and pick the best, with season packs and single episodes sharing holds and fallbacks when a winner fails.
+- **Dry run**, globally or per instance.
+- Web UI: Queue, Active, Upgraded, Rejected, All releases and Logs tabs, and a Settings page that edits `config.yml` in place with connection tests.
+- Live config reloads (file watch or `SIGHUP`), secrets read from files (`*_file` settings), UI login stored hashed in the database, API key management, `server.allowed_hosts` and `url_base` for reverse proxies.
+- Activity log with daily rotation, served live in the UI.
+- Docker image for `linux/amd64`, `linux/arm64` and `linux/arm/v7` on `ghcr.io/retalak/improvearr`, running as user 1000.
+- Release binaries for Linux (amd64, arm64, armv7), macOS (amd64, arm64) and Windows (amd64, arm64), with checksums and signed build provenance.
+- `improvearr --version` (and `improvearr version`).
+- Versioned database schema: later releases upgrade the database at start-up and save a copy of the old one first (`improvearr.db.v<N>.bak`).
+
+[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Retalak/improvearr/releases/tag/v0.1.0
