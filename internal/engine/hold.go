@@ -313,12 +313,14 @@ func (e *Engine) begin(ctx context.Context, inst *Instance, c *store.Candidate, 
 	client := e.clientFor(inst, c.Protocol)
 	if client == nil {
 		e.decide(c, store.StatusFailed, "no download client configured for "+c.Protocol)
+		c.DownloadFailed = true
 		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
 	if err != nil {
 		e.decide(c, store.StatusFailed, "sending to "+client.Name()+": "+err.Error())
+		c.DownloadFailed = true
 		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}

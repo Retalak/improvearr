@@ -56,6 +56,7 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	client := e.c().clients[c.DownloadClient]
 	if client == nil {
 		e.decide(c, store.StatusFailed, "download client "+c.DownloadClient+" no longer configured")
+		c.DownloadFailed = true
 		return e.store.Save(ctx, c)
 	}
 	item, err := client.Status(ctx, c.DownloadID)
@@ -66,9 +67,9 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 	}
 	switch {
 	case item == nil:
-		return e.fail(ctx, inst, c, "removed from "+client.Name(), false)
+		return e.failDownload(ctx, inst, c, "removed from "+client.Name(), false)
 	case item.State == download.StateFailed && client.Protocol() != "torrent":
-		return e.fail(ctx, inst, c, "download failed: "+item.Message, true)
+		return e.failDownload(ctx, inst, c, "download failed: "+item.Message, true)
 	case item.State == download.StateCompleted:
 		c.Status, c.Progress, c.StageAt = store.StatusDownloaded, 1, e.now()
 		c.DownloadPath = client.MapPath(item.ContentPath, inst.Config.Name)
@@ -96,7 +97,7 @@ func (e *Engine) checkDownload(ctx context.Context, inst *Instance, c *store.Can
 			c.Reason += fmt.Sprintf("; past download_timeout (%s), kept by torrent_timeout_action", t)
 			return e.store.Save(ctx, c)
 		}
-		return e.fail(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
+		return e.failDownload(ctx, inst, c, fmt.Sprintf("download did not finish within %s", t), true)
 	}
 	return e.store.Save(ctx, c)
 }
@@ -392,6 +393,13 @@ func (e *Engine) fail(ctx context.Context, inst *Instance, c *store.Candidate, r
 	e.log.Warn("release failed", "instance", inst.Config.Name, "title", c.Title, "reason", reason)
 	e.act.Errorf("%s failed: %s", describe(c), reason)
 	return e.store.Save(ctx, c)
+}
+
+// failDownload is fail for a release that failed because of its download
+// client, which is what fallback_delay waits on.
+func (e *Engine) failDownload(ctx context.Context, inst *Instance, c *store.Candidate, reason string, block bool) error {
+	c.DownloadFailed = true
+	return e.fail(ctx, inst, c, reason, block)
 }
 
 // decide gives a candidate a final status, stamped with the engine's clock:

@@ -33,6 +33,8 @@ type fakePackSonarr struct {
 	pushed  []string
 	imports [][]arr.ImportFile
 	profile *arr.QualityProfile
+	// importNoop makes imports complete without replacing any file.
+	importNoop bool
 }
 
 var packEpisodes = []int{21, 22, 23, 24}
@@ -156,6 +158,9 @@ func (f *fakePackSonarr) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.imports = append(f.imports, body.Files)
 		for _, file := range body.Files {
+			if f.importNoop {
+				break
+			}
 			_, qname := qualityFor(file.FolderName)
 			for _, ep := range file.EpisodeIDs {
 				f.quality[ep] = qname

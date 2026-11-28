@@ -535,3 +535,59 @@ func TestClusterWaitPausesMaxHold(t *testing.T) {
 		t.Fatalf("the wait should end and move the deadline on by it: wait %s, due %s, now %s", got.InflightWait, got.HoldUntil, *h.now)
 	}
 }
+
+// fallback_delay only follows download client failures: a failed import or a
+// manual reject hands the episodes over at once.
+func TestClusterFallbackDelayOnlyForDownloadFailures(t *testing.T) {
+	ctx := context.Background()
+	rules := config.Rules{Delay: config.Duration(time.Hour), FallbackDelay: config.Duration(15 * time.Minute)}
+	start := func() (*packHarness, *store.Candidate, *store.Candidate) {
+		h := setupPack(t, "import", rules, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+		pack := h.submit(t, pack1080)
+		e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL")
+		*h.now = h.now.Add(time.Hour)
+		h.e.Tick(ctx)
+		if got := h.get(t, pack.ID); got.Status != store.StatusDownloading {
+			t.Fatalf("pack: %s (%s)", got.Status, got.Reason)
+		}
+		return h, pack, e2
+	}
+
+	t.Run("import failed", func(t *testing.T) {
+		h, pack, e2 := start()
+		h.sonarr.importNoop = true
+		h.client.finishAll()
+		h.e.Tick(ctx) // imported nothing: failed, and E02 takes over in the same tick
+		if got := h.get(t, pack.ID); got.Status != store.StatusFailed || got.DownloadFailed {
+			t.Fatalf("pack: %s download_failed=%v (%s)", got.Status, got.DownloadFailed, got.Reason)
+		}
+		if got := h.get(t, e2.ID); got.Status != store.StatusDownloading {
+			t.Fatalf("E02 should take over at once: %s (%s)", got.Status, got.Reason)
+		}
+	})
+
+	t.Run("rejected manually", func(t *testing.T) {
+		h, pack, e2 := start()
+		if err := h.e.Reject(ctx, pack.ID); err != nil {
+			t.Fatal(err)
+		}
+		h.e.Tick(ctx)
+		if got := h.get(t, e2.ID); got.Status != store.StatusDownloading {
+			t.Fatalf("E02 should take over at once: %s (%s)", got.Status, got.Reason)
+		}
+	})
+
+	t.Run("download failed", func(t *testing.T) {
+		h, pack, e2 := start()
+		if err := h.client.Remove(ctx, "hash-"+pack1080, true); err != nil {
+			t.Fatal(err)
+		}
+		h.e.Tick(ctx)
+		if got := h.get(t, pack.ID); got.Status != store.StatusFailed || !got.DownloadFailed {
+			t.Fatalf("pack: %s download_failed=%v (%s)", got.Status, got.DownloadFailed, got.Reason)
+		}
+		if got := h.get(t, e2.ID); got.Status != store.StatusHeld {
+			t.Fatalf("E02 should wait out the fallback delay: %s (%s)", got.Status, got.Reason)
+		}
+	})
+}
