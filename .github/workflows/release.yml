@@ -79,6 +79,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     permissions:
+      contents: read # check out the repository
       packages: write # push to GHCR
       id-token: write # sign the provenance attestation
       attestations: write
