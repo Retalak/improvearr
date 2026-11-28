@@ -18,8 +18,10 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # The newest patch of the Go version the Docker image is built with
           # (golang:1.26-alpine), so standard library findings match what
@@ -34,16 +36,20 @@ jobs:
   npm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       # Only the packages bundled into the UI that ships (react, react-dom).
-      # Build tools (vite and the like) only run on the build machine; they
-      # are listed below without failing the job.
+      # Any advisory here fails the job.
       - name: npm audit (shipped packages)
         working-directory: web
         run: npm audit --omit=dev
-      - name: npm audit (build tools, informational)
+      # Build tools (vite and the like) only run on the build machine and the
+      # dev server, so only high and critical advisories fail the job; lower
+      # ones are still listed in the log.
+      - name: npm audit (build tools)
         working-directory: web
-        run: npm audit || true
+        run: npm audit --audit-level=high
