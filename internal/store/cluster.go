@@ -249,3 +249,47 @@ func (s *Store) ImportedOverlapping(ctx context.Context, groupKey string, itemID
 	}
 	return "", nil
 }
+
+// StartInflightWait records that a held release started waiting on another
+// release of its group at now, unless it already was.
+func (s *Store) StartInflightWait(ctx context.Context, id int64, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET inflight_wait=? WHERE id=? AND status=? AND inflight_wait=0`,
+		unix(now), id, StatusHeld)
+	return err
+}
+
+// EndInflightWait ends a held release's wait on another release. Its hold
+// deadline moves on by the time it spent waiting after it was due, so the
+// wait doesn't count toward max_hold.
+func (s *Store) EndInflightWait(ctx context.Context, c *Candidate, now time.Time) error {
+	if c.InflightWait.IsZero() {
+		return nil
+	}
+	from := c.InflightWait
+	if c.HoldUntil.After(from) {
+		from = c.HoldUntil
+	}
+	if now.After(from) {
+		c.HoldUntil = c.HoldUntil.Add(now.Sub(from))
+	}
+	c.InflightWait = time.Time{}
+	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET hold_until=?, inflight_wait=0 WHERE id=?`, unix(c.HoldUntil), c.ID)
+	return err
+}
+
+// LastEndedOverlapping returns when a grabbed release of a group that was to
+// import one of itemIDs last failed or was rejected, since since.
+func (s *Store) LastEndedOverlapping(ctx context.Context, groupKey string, itemIDs []int, since time.Time) (time.Time, string, bool, error) {
+	cs, err := s.query(ctx, `WHERE group_key=? AND status IN (?,?) AND decided_at>=?
+		AND (owned_ids<>'' OR download_id<>'') ORDER BY decided_at DESC, id DESC`,
+		groupKey, StatusFailed, StatusRejected, unix(since))
+	if err != nil {
+		return time.Time{}, "", false, err
+	}
+	for _, c := range cs {
+		if slices.ContainsFunc(c.Owned(), func(id int) bool { return slices.Contains(itemIDs, id) }) {
+			return *c.DecidedAt, c.Title, true, nil
+		}
+	}
+	return time.Time{}, "", false, nil
+}

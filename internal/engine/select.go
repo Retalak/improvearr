@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Retalak/improvearr/internal/activity"
 	"github.com/Retalak/improvearr/internal/arr"
@@ -133,6 +134,18 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		return "waiting: " + title + " is in flight with some of its episodes"
 	}
 
+	now := e.now()
+	// wait leaves a held release waiting on another release of its group, with
+	// this reason. max_hold doesn't count the time it waits.
+	wait := func(c *store.Candidate, reason string) error {
+		if !dry {
+			if err := e.store.StartInflightWait(ctx, c.ID, now); err != nil {
+				return err
+			}
+		}
+		return e.setReason(ctx, c, reason)
+	}
+
 	evs := map[int64]*evaluation{}
 	var live []store.Candidate
 	for i := range held {
@@ -140,10 +153,26 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		if !slices.ContainsFunc(c.ItemIDs, func(id int) bool { return !busySet[id] }) {
 			// Every episode is in flight in another release: nothing to choose
 			// yet, so don't spend calls to the *arr re-checking it.
-			if err := e.setReason(ctx, c, waitReason(c)); err != nil {
+			if err := wait(c, waitReason(c)); err != nil {
 				return err
 			}
 			continue
+		}
+		if !c.InflightWait.IsZero() {
+			// A fallback: the release it waited on failed or was rejected. It
+			// takes over only fallback_delay after that.
+			at, title, ok, err := e.store.LastEndedOverlapping(ctx, c.GroupKey, c.ItemIDs, c.InflightWait)
+			if err != nil {
+				return err
+			}
+			if until := at.Add(inst.Config.Rules.FallbackDelay.D()); ok && now.Before(until) {
+				reason := fmt.Sprintf("waiting: %s failed; this release can take over at %s",
+					title, until.In(time.Local).Format("2006-01-02 15:04"))
+				if err := wait(c, reason); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		if dry {
 			// Nothing changes in dry run: a release that is no longer an upgrade
@@ -198,7 +227,7 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		ch := choices[c.ID]
 		switch ch.outcome {
 		case waiting:
-			if err := e.setReason(ctx, c, waitReason(c)); err != nil {
+			if err := wait(c, waitReason(c)); err != nil {
 				return err
 			}
 		case beaten:
@@ -210,7 +239,7 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 			if dry {
 				reason = "dry run: a better release would be chosen (" + winner + "); this one would wait in case it fails"
 			}
-			if err := e.setReason(ctx, c, reason); err != nil {
+			if err := wait(c, reason); err != nil {
 				return err
 			}
 		case picked:
@@ -228,6 +257,9 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 					return err
 				}
 				continue
+			}
+			if err := e.store.EndInflightWait(ctx, c, now); err != nil {
+				return err
 			}
 			if _, err := e.begin(ctx, inst, c, false, evs[c.ID]); err != nil {
 				return fmt.Errorf("%s: %w", c.Title, err)

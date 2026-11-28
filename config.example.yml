@@ -131,8 +131,14 @@ rules:
   # delay_bypass_quality: Bluray-1080p
   # delay_bypass_format_score: 1000
 
+  # In import mode, releases beaten by a better one in the same hold stay held as fallbacks.
+  # When the release that beat them fails or is rejected, wait this long before a fallback
+  # takes over its episodes. 0 = at once; default 15m.
+  # fallback_delay: 15m
+
   # Give up on held releases still blocked by the download schedule this long after their delay.
-  # Time spent waiting for the *arr's own queued download (see `missing`) doesn't count.
+  # Time spent waiting for the *arr's own queued download (see `missing`), or for another
+  # release of the same hold, doesn't count.
   max_hold: 72h
 
   # Require custom-format-only upgrades to gain at least this many points

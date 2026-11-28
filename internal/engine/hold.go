@@ -68,7 +68,12 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		if !inst.Config.DryRun && rules.MaxHold > 0 {
 			var kept, expired []store.Candidate
 			for _, c := range held {
-				if now.After(c.HoldUntil.Add(rules.MaxHold.D())) {
+				// Time spent waiting on another release of the group doesn't count.
+				at := now
+				if !c.InflightWait.IsZero() && c.InflightWait.Before(now) {
+					at = c.InflightWait
+				}
+				if at.After(c.HoldUntil.Add(rules.MaxHold.D())) {
 					_ = e.store.SetStatus(ctx, c.ID, store.StatusExpired, "held longer than max_hold")
 					expired = append(expired, c)
 				} else {
@@ -307,13 +312,13 @@ func (e *Engine) begin(ctx context.Context, inst *Instance, c *store.Candidate, 
 
 	client := e.clientFor(inst, c.Protocol)
 	if client == nil {
-		c.Status, c.Reason = store.StatusFailed, "no download client configured for "+c.Protocol
+		e.decide(c, store.StatusFailed, "no download client configured for "+c.Protocol)
 		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}
 	id, err := client.Add(ctx, download.Release{Title: c.Title, DownloadURL: c.DownloadURL, MagnetURL: c.MagnetURL})
 	if err != nil {
-		c.Status, c.Reason = store.StatusFailed, "sending to "+client.Name()+": "+err.Error()
+		e.decide(c, store.StatusFailed, "sending to "+client.Name()+": "+err.Error())
 		e.act.Errorf("%s: %s", describe(c), c.Reason)
 		return false, e.store.Save(ctx, c)
 	}

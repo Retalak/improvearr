@@ -803,7 +803,7 @@ func (e *Engine) Reject(ctx context.Context, id int64) error {
 	if inst, ok := e.Instance(c.Instance); ok && inst.Config.Rules.RejectAction == config.RejectDelete {
 		e.removeDownload(ctx, c, true)
 	}
-	c.Status, c.Reason = store.StatusRejected, "rejected manually"
+	e.decide(c, store.StatusRejected, "rejected manually")
 	e.act.Printf(activity.Info, "%s rejected manually", describe(c))
 	return e.store.Save(ctx, c)
 }

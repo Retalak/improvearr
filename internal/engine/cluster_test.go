@@ -475,3 +475,63 @@ func TestClusterBeatenChosenWhenWinnerFailsDownloading(t *testing.T) {
 		t.Fatalf("E02 should download now: %s (%s)", got.Status, got.Reason)
 	}
 }
+
+// A fallback takes over only fallback_delay after the release it waited on failed.
+func TestClusterFallbackDelay(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", config.Rules{Delay: config.Duration(time.Hour), FallbackDelay: config.Duration(15 * time.Minute)},
+		"WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	pack := h.submit(t, pack1080)
+	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	*h.now = h.now.Add(30 * time.Minute)
+	if err := h.client.Remove(ctx, "hash-"+pack1080, true); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Tick(ctx) // the pack fails now
+	if got := h.get(t, pack.ID); got.Status != store.StatusFailed {
+		t.Fatalf("pack: %s (%s)", got.Status, got.Reason)
+	}
+	for _, after := range []time.Duration{0, 14 * time.Minute} {
+		*h.now = h.now.Add(after)
+		h.e.Tick(ctx)
+		if got := h.get(t, e2.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, pack1080+" failed; this release can take over at ") {
+			t.Fatalf("E02 should wait out the fallback delay: %s (%s)", got.Status, got.Reason)
+		}
+	}
+	*h.now = h.now.Add(time.Minute)
+	h.e.Tick(ctx)
+	if got := h.get(t, e2.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("E02 should take over 15m after the failure: %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// Waiting on another release doesn't count toward max_hold.
+func TestClusterWaitPausesMaxHold(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", config.Rules{Delay: config.Duration(time.Hour), MaxHold: config.Duration(time.Hour)},
+		"WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	h.submit(t, pack1080)
+	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx) // the pack downloads; E02 waits from now
+	for i := 0; i < 6; i++ {
+		*h.now = h.now.Add(30 * time.Minute)
+		h.e.Tick(ctx)
+	}
+	if got := h.get(t, e2.ID); got.Status != store.StatusHeld {
+		t.Fatalf("E02 waited 3h on the pack and must not expire: %s (%s)", got.Status, got.Reason)
+	}
+	if err := h.client.Remove(ctx, "hash-"+pack1080, true); err != nil {
+		t.Fatal(err)
+	}
+	h.e.Tick(ctx)
+	got := h.get(t, e2.ID)
+	if got.Status != store.StatusDownloading {
+		t.Fatalf("E02 should take over: %s (%s)", got.Status, got.Reason)
+	}
+	if !got.InflightWait.IsZero() || !got.HoldUntil.Equal(*h.now) {
+		t.Fatalf("the wait should end and move the deadline on by it: wait %s, due %s, now %s", got.InflightWait, got.HoldUntil, *h.now)
+	}
+}

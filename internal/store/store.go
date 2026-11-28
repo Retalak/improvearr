@@ -91,6 +91,10 @@ type Candidate struct {
 	// OwnedLabel names OwnedIDs ("S02E01–E02, S02E04") when they are not all
 	// of the release's items.
 	OwnedLabel string `json:"ownedLabel,omitempty"`
+	// InflightWait is when a held release started waiting on another release
+	// of its group for its items (zero: not waiting). max_hold doesn't count
+	// the time since then.
+	InflightWait time.Time `json:"inflightWait,omitzero"`
 }
 
 // Owned returns the items a release is to import: OwnedIDs, or all its items
@@ -143,6 +147,7 @@ CREATE TABLE IF NOT EXISTS candidates (
 	delay_factor REAL NOT NULL DEFAULT 0,
 	owned_ids TEXT NOT NULL DEFAULT '',
 	owned_label TEXT NOT NULL DEFAULT '',
+	inflight_wait INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(instance, title, indexer)
 );
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, hold_until);
@@ -201,6 +206,7 @@ func migrate(db *sql.DB) error {
 		{"candidates", "delay_factor", "REAL NOT NULL DEFAULT 0"},
 		{"candidates", "owned_ids", "TEXT NOT NULL DEFAULT ''"},
 		{"candidates", "owned_label", "TEXT NOT NULL DEFAULT ''"},
+		{"candidates", "inflight_wait", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, col := range added {
 		var n int
@@ -316,7 +322,7 @@ func (s *Store) Save(ctx context.Context, c *Candidate) error {
 const cols = `id, instance, group_key, source, title, download_url, magnet_url, protocol, indexer, size,
 	publish_date, media_title, item_ids, item_label, quality, quality_rank, revision, format_score,
 	current_label, status, reason, first_seen, hold_until, decided_at, download_client, download_id,
-	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label`
+	download_path, progress, command_id, import_plan, stage_at, manual, skip_delay, delay_factor, owned_ids, owned_label, inflight_wait`
 
 func scan(rows *sql.Rows) ([]Candidate, error) {
 	defer rows.Close()
@@ -325,16 +331,17 @@ func scan(rows *sql.Rows) ([]Candidate, error) {
 		var c Candidate
 		var ids, owned string
 		var pub sql.NullInt64
-		var first, hold, stage int64
+		var first, hold, stage, wait int64
 		var decided sql.NullInt64
 		if err := rows.Scan(&c.ID, &c.Instance, &c.GroupKey, &c.Source, &c.Title, &c.DownloadURL,
 			&c.MagnetURL, &c.Protocol, &c.Indexer, &c.Size, &pub, &c.MediaTitle, &ids, &c.ItemLabel,
 			&c.Quality, &c.QualityRank, &c.Revision, &c.FormatScore, &c.CurrentLabel, &c.Status,
 			&c.Reason, &first, &hold, &decided, &c.DownloadClient, &c.DownloadID, &c.DownloadPath,
-			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel); err != nil {
+			&c.Progress, &c.CommandID, &c.ImportPlan, &stage, &c.Manual, &c.SkipDelay, &c.DelayFactor, &owned, &c.OwnedLabel, &wait); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ids), &c.ItemIDs)
+		c.InflightWait = fromUnix(wait)
 		if owned != "" {
 			_ = json.Unmarshal([]byte(owned), &c.OwnedIDs)
 		}
