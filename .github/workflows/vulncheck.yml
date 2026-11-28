@@ -1,0 +1,49 @@
+name: Vulnerability scan
+
+# Checks the Go modules, the Go standard library and the UI's npm packages
+# against known vulnerabilities. It runs weekly as well as on changes, as new
+# advisories are published for code that hasn't changed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # The newest patch of the Go version the Docker image is built with
+          # (golang:1.26-alpine), so standard library findings match what
+          # ships. Keep it in step with the Dockerfile.
+          go-version: "1.26.x"
+          check-latest: true
+      # Reports only vulnerabilities in code improvearr calls. The UI isn't
+      # needed: internal/web embeds an empty dist/ when it isn't built.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Only the packages bundled into the UI that ships (react, react-dom).
+      # Build tools (vite and the like) only run on the build machine; they
+      # are listed below without failing the job.
+      - name: npm audit (shipped packages)
+        working-directory: web
+        run: npm audit --omit=dev
+      - name: npm audit (build tools, informational)
+        working-directory: web
+        run: npm audit || true

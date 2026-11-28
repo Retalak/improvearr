@@ -357,6 +357,13 @@ cd web && npm run dev     # UI with hot reload on :5173, proxies /api to :7979
                           # put VITE_API_KEY=<key> in web/.env.local
 ```
 
+The *Vulnerability scan* workflow runs `govulncheck` and `npm audit` on every push to `main`, on pull requests, and every Monday. It fails when the Go code calls something with a known vulnerability, or when a package bundled into the UI has one. Findings in build tools such as `vite` are listed without failing it. To run the same checks locally:
+
+```bash
+go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+cd web && npm audit --omit=dev
+```
+
 ## Layout
 
 ```
