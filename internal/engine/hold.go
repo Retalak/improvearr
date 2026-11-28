@@ -93,7 +93,7 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 	}
 
 	if perItem {
-		return e.grabPerItem(ctx, inst, held, claimed)
+		return e.grabPerItem(ctx, inst, held, inflight)
 	}
 	if !missing {
 		held = pushOrder(held)
@@ -254,7 +254,7 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 	var ev *evaluation
 	if !missing {
 		var err error
-		if ev, err = e.recheck(ctx, inst, c); err != nil || ev == nil {
+		if ev, err = e.recheck(ctx, inst, c, ""); err != nil || ev == nil {
 			return false, err
 		}
 	}
@@ -265,8 +265,10 @@ func (e *Engine) grab(ctx context.Context, inst *Instance, c *store.Candidate, m
 // library may have changed while it was held. It returns nil if the candidate
 // is no longer an upgrade or could not be checked (it is then saved as
 // rejected or failed), and errQueueWait if its group must now wait for the
-// *arr's own download of an item.
-func (e *Engine) recheck(ctx context.Context, inst *Instance, c *store.Candidate) (*evaluation, error) {
+// *arr's own download of an item. importedBy names a release of its group
+// imported meanwhile for some of its items: if the candidate is no longer an
+// upgrade, it is saved as superseded by that release instead of rejected.
+func (e *Engine) recheck(ctx context.Context, inst *Instance, c *store.Candidate, importedBy string) (*evaluation, error) {
 	ev, err := e.evaluate(ctx, inst, c.Title)
 	if err != nil {
 		c.Status, c.Reason = store.StatusFailed, err.Error()
@@ -276,6 +278,11 @@ func (e *Engine) recheck(ctx context.Context, inst *Instance, c *store.Candidate
 	if ev.ok && len(ev.queued) > 0 && !c.Manual {
 		// The *arr started (another) first download for the item meanwhile.
 		return nil, e.startQueueWait(ctx, inst, c, ev)
+	}
+	if !ev.ok && importedBy != "" {
+		c.Status, c.Reason = store.StatusSuperseded, ev.status("a better release was imported: "+importedBy+"; ")
+		e.act.Printf(activity.Info, "%s dropped from the queue: %s", describe(c), c.Reason)
+		return nil, e.store.Save(ctx, c)
 	}
 	if !ev.ok {
 		c.Status, c.Reason = store.StatusRejected, ev.status("no longer an upgrade: ")
