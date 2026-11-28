@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -166,7 +167,11 @@ func Open(path string) (*Store, error) {
 	if err := migrate(db); err != nil {
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	if err := st.MergeOverlapping(context.Background()); err != nil {
+		return nil, fmt.Errorf("merging overlapping holds: %w", err)
+	}
+	return st, nil
 }
 
 // migrate adds columns introduced after a database was created.
@@ -457,14 +462,6 @@ func (s *Store) SetGroupHoldUntil(ctx context.Context, groupKey string, t time.T
 	return err
 }
 
-// GroupBusy reports whether a group has a release in flight (downloading/importing).
-func (s *Store) GroupBusy(ctx context.Context, groupKey string) (bool, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM candidates WHERE group_key=? AND status IN (?,?,?)`,
-		groupKey, Active[0], Active[1], Active[2]).Scan(&n)
-	return n > 0, err
-}
-
 // DueGroups returns group keys with held candidates whose delay has elapsed.
 func (s *Store) DueGroups(ctx context.Context, now time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
@@ -484,10 +481,12 @@ func (s *Store) DueGroups(ctx context.Context, now time.Time) ([]string, error) 
 	return out, rows.Err()
 }
 
-// Held returns a group's held candidates, best first.
+// Held returns a group's held candidates, best first. On a tie the release
+// covering more items (a season pack over a single episode) comes first.
 func (s *Store) Held(ctx context.Context, groupKey string) ([]Candidate, error) {
 	return s.query(ctx, `WHERE group_key=? AND status=?
-		ORDER BY quality_rank DESC, format_score DESC, revision DESC, first_seen ASC`, groupKey, StatusHeld)
+		ORDER BY quality_rank DESC, format_score DESC, revision DESC, json_array_length(item_ids) DESC, first_seen ASC`,
+		groupKey, StatusHeld)
 }
 
 // InFlight returns candidates that are downloading, downloaded or importing, oldest first.
@@ -550,24 +549,6 @@ func (s *Store) EndQueueWait(ctx context.Context, groupKey string, now time.Time
 func (s *Store) SetGroupReason(ctx context.Context, groupKey, reason string, due time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET reason=? WHERE group_key=? AND status=? AND hold_until<=?`,
 		reason, groupKey, StatusHeld, unix(due))
-	return err
-}
-
-// SupersedeGroup marks all other held candidates in a group as superseded.
-func (s *Store) SupersedeGroup(ctx context.Context, groupKey string, winner int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?
-		WHERE group_key=? AND status=? AND id<>?`,
-		StatusSuperseded, "a better release was chosen", unix(time.Now()), groupKey, StatusHeld, winner)
-	return err
-}
-
-// SupersedeDue is SupersedeGroup limited to held candidates whose hold ended
-// by now. Releases still waiting out their delay stay held, to be re-checked
-// against the library once the winner is done.
-func (s *Store) SupersedeDue(ctx context.Context, groupKey string, winner int64, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE candidates SET status=?, reason=?, decided_at=?
-		WHERE group_key=? AND status=? AND id<>? AND hold_until<=?`,
-		StatusSuperseded, "a better release was chosen", unix(time.Now()), groupKey, StatusHeld, winner, unix(now))
 	return err
 }
 

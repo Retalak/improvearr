@@ -13,9 +13,17 @@ import (
 	"github.com/Retalak/improvearr/internal/store"
 )
 
-// processGroup handles a group of held releases for the same item(s) whose delay has elapsed.
-// Only the releases that are due take part: a proper/repack queued with
-// repacks_skip_delay can be due while the rest of its group still waits.
+// processGroup handles a group of held releases whose delay has elapsed: the
+// releases of a cluster, which share an item with each other (a season pack
+// and single episodes from it, say). Only the releases that are due take part:
+// a proper/repack queued with repacks_skip_delay can be due while the rest of
+// its group still waits.
+//
+// The releases are tried best first. Each one that is grabbed claims its items
+// for the rest of the round: due releases whose items it covers are superseded,
+// and the others it shares an item with wait for it to finish, then are
+// re-checked against the result. Releases sharing nothing with those grabbed
+// or in flight are grabbed too.
 func (e *Engine) processGroup(ctx context.Context, group string) error {
 	held, err := e.dueHeld(ctx, group)
 	if err != nil || len(held) == 0 {
@@ -30,11 +38,14 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		e.act.Errorf("%d queued release(s) for %s failed: instance no longer configured", len(held), held[0].Instance)
 		return nil
 	}
-	if busy, err := e.store.GroupBusy(ctx, group); err != nil {
+	inflight, err := e.store.GroupInFlight(ctx, group)
+	if err != nil {
 		return err
-	} else if busy {
-		// Wait for the in-flight release to finish; these are re-evaluated against the result.
-		return e.store.SetGroupReason(ctx, group, "waiting: another release for this item is in flight", now)
+	}
+	claimed := itemsOf(inflight)
+	if !slices.ContainsFunc(held, func(c store.Candidate) bool { return !overlaps(claimed, c.ItemIDs) }) {
+		// Wait for the in-flight releases to finish; these are re-evaluated against the result.
+		return e.store.SetGroupReason(ctx, group, waitingInFlight, now)
 	}
 
 	missing := strings.HasPrefix(group, "missing:")
@@ -76,35 +87,102 @@ func (e *Engine) processGroup(ctx context.Context, group string) error {
 		if scheduleGated && !rules.Schedule.Allows(now) {
 			return e.store.SetGroupReason(ctx, group, "waiting: outside the allowed schedule", now)
 		}
-		if !inst.importMode() && rules.Playback.Enabled && e.Tracearr() != nil {
-			watching, who, err := e.isPlaying(ctx, inst, &held[0])
-			if err != nil {
-				e.act.Errorf("%s: tracearr unavailable: %v", describe(&held[0]), err)
-				return e.store.SetGroupReason(ctx, group, "waiting: tracearr unavailable: "+err.Error(), now)
-			}
-			if watching {
-				return e.store.SetGroupReason(ctx, group, "waiting: currently being watched by "+who, now)
-			}
-		}
 	}
 
 	if inst.Config.DryRun {
-		return e.dryRunMark(ctx, inst, held, missing)
+		return e.dryRunMark(ctx, inst, held, missing, claimed)
 	}
 
+	covered := map[int64]bool{} // superseded this round by a release that was grabbed
 	for i := range held {
-		done, err := e.grab(ctx, inst, &held[i], missing)
+		c := &held[i]
+		if covered[c.ID] {
+			continue
+		}
+		if overlaps(claimed, c.ItemIDs) {
+			if err := e.setReason(ctx, c, waitingInFlight); err != nil {
+				return err
+			}
+			continue
+		}
+		if wait := e.pushPlaybackWait(ctx, inst, c, missing); wait != "" {
+			if err := e.setReason(ctx, c, wait); err != nil {
+				return err
+			}
+			continue
+		}
+		done, err := e.grab(ctx, inst, c, missing)
 		if errors.Is(err, errQueueWait) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if done {
-			return nil
+		if !done {
+			continue
+		}
+		for id := range itemsOf([]store.Candidate{*c}) {
+			claimed[id] = true
+		}
+		for _, o := range held[i+1:] {
+			if covers(c.ItemIDs, o.ItemIDs) {
+				covered[o.ID] = true
+			}
 		}
 	}
 	return nil
+}
+
+// pushPlaybackWait applies the playback gate to a release about to be pushed
+// (in push mode the push is the import), returning why it must wait, or "".
+// In import mode the gate is checked before the import instead.
+func (e *Engine) pushPlaybackWait(ctx context.Context, inst *Instance, c *store.Candidate, missing bool) string {
+	if missing || inst.importMode() || !inst.Config.Rules.Playback.Enabled || e.Tracearr() == nil {
+		return ""
+	}
+	watching, who, err := e.isPlaying(ctx, inst, c)
+	if err != nil {
+		e.act.Errorf("%s: tracearr unavailable: %v", describe(c), err)
+		return "waiting: tracearr unavailable: " + err.Error()
+	}
+	if watching {
+		return "waiting: currently being watched by " + who
+	}
+	return ""
+}
+
+// waitingInFlight is the reason of a held release waiting for another release
+// for some of the same items to finish.
+const waitingInFlight = "waiting: another release for this item is in flight"
+
+// setReason saves a held candidate's reason if it changed.
+func (e *Engine) setReason(ctx context.Context, c *store.Candidate, reason string) error {
+	if c.Reason == reason {
+		return nil
+	}
+	c.Reason = reason
+	return e.store.Save(ctx, c)
+}
+
+// itemsOf returns the set of item IDs the candidates cover.
+func itemsOf(cs []store.Candidate) map[int]bool {
+	set := map[int]bool{}
+	for _, c := range cs {
+		for _, id := range c.ItemIDs {
+			set[id] = true
+		}
+	}
+	return set
+}
+
+// overlaps reports whether any of ids is in set.
+func overlaps(set map[int]bool, ids []int) bool {
+	return slices.ContainsFunc(ids, func(id int) bool { return set[id] })
+}
+
+// covers reports whether every one of ids is among winner.
+func covers(winner, ids []int) bool {
+	return !slices.ContainsFunc(ids, func(id int) bool { return !slices.Contains(winner, id) })
 }
 
 // grab re-validates one held candidate and starts it: a download in import
@@ -203,7 +281,12 @@ func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, he
 	if err != nil || !waiting {
 		return false, err
 	}
-	queue, err := inst.Client.Queued(ctx, held[0].ItemIDs...)
+	var ids []int
+	for id := range itemsOf(held) {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	queue, err := inst.Client.Queued(ctx, ids...)
 	if err != nil {
 		return false, fmt.Errorf("checking %s's queue: %w", inst.Config.Name, err)
 	}
@@ -225,14 +308,16 @@ func (e *Engine) queueWait(ctx context.Context, inst *Instance, group string, he
 	return false, nil
 }
 
-// supersede marks the rest of c's group superseded now that c is on its way.
-// A forced release beats the whole group; otherwise releases still waiting out
-// their delay stay held and are re-checked against the result later.
+// supersede marks the releases in c's group that c covers (all their items
+// are among c's) as superseded, now that c is on its way. A forced release
+// beats all of them; otherwise releases still waiting out their delay stay
+// held and are re-checked against the result later.
 func (e *Engine) supersede(ctx context.Context, c *store.Candidate) error {
 	if c.Manual {
-		return e.store.SupersedeGroup(ctx, c.GroupKey, c.ID)
+		return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.ItemIDs, nil)
 	}
-	return e.store.SupersedeDue(ctx, c.GroupKey, c.ID, e.now())
+	now := e.now()
+	return e.store.SupersedeCovered(ctx, c.GroupKey, c.ID, c.ItemIDs, &now)
 }
 
 // push hands a release to the *arr's /release/push endpoint; upgrades are the
@@ -275,8 +360,10 @@ func (e *Engine) push(ctx context.Context, inst *Instance, c *store.Candidate, m
 }
 
 // dryRunMark records what would happen to a due group now that every gate has
-// passed, without doing it. The releases stay held.
-func (e *Engine) dryRunMark(ctx context.Context, inst *Instance, held []store.Candidate, missing bool) error {
+// passed, without doing it: which releases processGroup would grab, which
+// would be superseded and which would wait for another to finish. claimed are
+// the items of the group's releases in flight. The releases stay held.
+func (e *Engine) dryRunMark(ctx context.Context, inst *Instance, held []store.Candidate, missing bool, claimed map[int]bool) error {
 	action := "would download"
 	switch {
 	case missing || !inst.importMode():
@@ -288,19 +375,33 @@ func (e *Engine) dryRunMark(ctx context.Context, inst *Instance, held []store.Ca
 			action = "would fail: no download client configured for " + held[0].Protocol
 		}
 	}
+	covered := map[int64]bool{}
 	for i := range held {
-		reason := "dry run: a better release would be chosen"
-		if i == 0 {
-			reason = "dry run: " + action
+		c := &held[i]
+		reason := "dry run: " + action
+		switch {
+		case covered[c.ID]:
+			reason = "dry run: a better release would be chosen"
+		case overlaps(claimed, c.ItemIDs):
+			reason = "dry run: would wait for another release for this item"
+		default:
+			if wait := e.pushPlaybackWait(ctx, inst, c, missing); wait != "" {
+				reason = wait
+				break
+			}
+			for id := range itemsOf([]store.Candidate{*c}) {
+				claimed[id] = true
+			}
+			for _, o := range held[i+1:] {
+				if covers(c.ItemIDs, o.ItemIDs) {
+					covered[o.ID] = true
+				}
+			}
+			if c.Reason != reason { // once per change, not every tick
+				e.act.Printf(activity.Info, "%s %s", describe(c), reason)
+			}
 		}
-		if held[i].Reason == reason {
-			continue
-		}
-		if i == 0 { // once per change, not every tick
-			e.act.Printf(activity.Info, "%s %s", describe(&held[i]), reason)
-		}
-		held[i].Reason = reason
-		if err := e.store.Save(ctx, &held[i]); err != nil {
+		if err := e.setReason(ctx, c, reason); err != nil {
 			return err
 		}
 	}

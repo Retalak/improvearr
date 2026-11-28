@@ -71,9 +71,11 @@ function when(c: Candidate) {
   }
 }
 
-// Held releases for the same item(s) share one delay timer on the backend (the
-// group key); when it runs out the best of them is grabbed and the rest are
-// superseded. The queue draws each such group inside a colored outline.
+// Held and in-flight releases that share an item (a season pack and episodes
+// from it, say) share one delay timer on the backend (the group key). When it
+// runs out the best of them is grabbed first; releases it covers are
+// superseded, and the rest are grabbed too unless they share an item with one
+// already on its way. The queue draws each such group inside a colored outline.
 // Muted hues that sit with the theme. No reds or oranges: those mean trouble elsewhere in the UI.
 const groupColors = ['#7d9cc9', '#9a8cc9', '#74b08a', '#6fa8c4', '#ad92b8', '#86ad7e']
 
@@ -83,11 +85,12 @@ interface Group {
   color: string
 }
 
-// The order the engine tries a group's releases in (store.Held): the first is grabbed.
+// The order the engine tries a group's releases in (store.Held). On a tie, the release covering more items wins.
 const byPick = (a: Candidate, b: Candidate) =>
   b.qualityRank - a.qualityRank ||
   b.formatScore - a.formatScore ||
   b.revision - a.revision ||
+  (b.itemIds?.length ?? 0) - (a.itemIds?.length ?? 0) ||
   a.firstSeen.localeCompare(b.firstSeen)
 
 function groupRows(rows: Candidate[]): Group[] {

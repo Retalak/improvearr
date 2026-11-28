@@ -23,8 +23,8 @@ import (
 
 // fakePackSonarr serves one series ("Show", id 1) whose season 2 has four
 // episodes, S02E01–S02E04 with IDs 21–24. "Show.S02.<quality>" parses as a
-// season pack of all four; "Show.S02E01E02.<quality>" as one file for the
-// first two. Each episode has its own file quality ("" = no file).
+// season pack of all four, "Show.S02E01E02.<quality>" as one file for the
+// first two, and "Show.S02E03.<quality>" as that one episode. Each episode has its own file quality ("" = no file).
 type fakePackSonarr struct {
 	mu      sync.Mutex
 	quality map[int]string // episode ID -> its file's quality name
@@ -59,6 +59,10 @@ func (f *fakePackSonarr) setQuality(ep int, name string) {
 func (f *fakePackSonarr) episodesFor(title string) ([]int, bool) {
 	if strings.Contains(title, "S02E01E02") {
 		return packEpisodes[:2], false
+	}
+	if i := strings.Index(title, "S02E0"); i >= 0 {
+		n, _ := strconv.Atoi(title[i+5 : i+6])
+		return []int{20 + n}, false
 	}
 	return packEpisodes, true
 }
