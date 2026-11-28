@@ -212,6 +212,9 @@ function GroupToggle({ open, hidden, onToggle }: { open: boolean; hidden: number
   )
 }
 
+// How long a group's extra rows take to fade out on collapse; matches .cand.extra.leaving in styles.css.
+const collapseMs = 110
+
 const Spacer = () => (
   <tbody className="group-gap" aria-hidden="true">
     <tr>
@@ -383,12 +386,40 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   // Queue groups start collapsed to their top pick; these are the ones opened.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const toggleGroup = (key: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (!next.delete(key)) next.add(key)
-      return next
-    })
+  // Groups playing their collapse animation: the extra rows stay mounted until it ends.
+  const [collapsing, setCollapsing] = useState<ReadonlySet<string>>(new Set())
+  const collapseTimers = useRef(new Map<string, number>())
+  useEffect(() => () => collapseTimers.current.forEach((t) => clearTimeout(t)), [])
+  const toggleGroup = (key: string) => {
+    const edit = (set: typeof setExpanded, add: boolean) =>
+      set((prev) => {
+        const next = new Set(prev)
+        if (add) next.add(key)
+        else next.delete(key)
+        return next
+      })
+    const timer = collapseTimers.current.get(key)
+    if (timer !== undefined) {
+      // Reopened mid-collapse: keep the rows.
+      clearTimeout(timer)
+      collapseTimers.current.delete(key)
+      edit(setCollapsing, false)
+    } else if (!expanded.has(key)) {
+      edit(setExpanded, true)
+    } else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      edit(setExpanded, false)
+    } else {
+      edit(setCollapsing, true)
+      collapseTimers.current.set(
+        key,
+        window.setTimeout(() => {
+          collapseTimers.current.delete(key)
+          edit(setCollapsing, false)
+          edit(setExpanded, false)
+        }, collapseMs),
+      )
+    }
+  }
   const current = tabs.find((t) => t.id === tab)!
 
   const load = useCallback(async () => {
@@ -448,8 +479,8 @@ export default function App() {
   // On the Upgraded tab the release has already replaced what was there, so the old file is "Previous".
   const currentLabel = rowsTab === 'done' ? 'Previous' : 'Current'
 
-  const row = (c: Candidate, pick = false) => (
-    <tr key={c.id} className="cand">
+  const row = (c: Candidate, pick = false, extra?: string) => (
+    <tr key={c.id} className={extra ? `cand ${extra}` : 'cand'}>
       <td className="media" data-label="Media">
         <strong>{c.mediaTitle || '—'}</strong> {c.itemLabel}
         <div className="sub">{c.instance}</div>
@@ -623,10 +654,12 @@ export default function App() {
                       {i > 0 && !all[i - 1].color && <Spacer />}
                       <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
                         <GroupHead g={g} />
-                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) => row(c, j < g.picks))}
+                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) =>
+                          row(c, j < g.picks, j < g.picks ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
+                        )}
                         {g.rows.length > g.picks && (
                           <GroupToggle
-                            open={expanded.has(g.key)}
+                            open={expanded.has(g.key) && !collapsing.has(g.key)}
                             hidden={g.rows.length - g.picks}
                             onToggle={() => toggleGroup(g.key)}
                           />
