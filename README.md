@@ -185,7 +185,7 @@ Pick one of two options:
 
 ### Sonarr/Radarr client (recommended)
 - Under  Settings > Clients, add a Sonarr and/or Radarr client named improvearr Sonarr or improvearr Radarr, set the host to `http://improvearr:7979/compat/<instance-name>`, and use improvearr's API key. improvearr answers the same `/api/v3/system/status` and `/api/v3/release/push` calls autobrr would send to the *arr. `<instance-name>` must match the `name` of a `sonarr`/`radarr` entry in improvearr's config; the connection test fails with a 404 otherwise. With a [`url_base`](#reverse-proxy), include it: `http://improvearr:7979/improvearr/compat/<instance-name>`.
-- Then, either set up a new filter, or use an existing one with a second action to send releases to improvearr for consideration.
+- Then, either set up a new filter, or use an existing one and add another action to send releases to improvearr for consideration. Set the action as Sonarr (for TV) and Radarr (for movies), and select the client you created above.
 ### Webhook action
 As an alternative to the above, you can just use a Webhook action in your filter:
 - Use `POST http://improvearr:7979/api/v1/webhook/autobrr?apikey=<key>` with this payload:
