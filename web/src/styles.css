@@ -117,7 +117,7 @@ tbody.group tr:first-child > td:first-child { border-top-left-radius: 8px; }
 tbody.group tr:first-child > td:last-child { border-top-right-radius: 8px; }
 tbody.group tr:last-child > td:first-child { border-bottom-left-radius: 8px; }
 tbody.group tr:last-child > td:last-child { border-bottom-right-radius: 8px; }
-tbody.group tr:not(:first-child) > td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--group) 55%, transparent); }
+tbody.group tr:not(:first-child):not(.group-toggle) > td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--group) 55%, transparent); }
 tbody.group tr.group-head > td {
   padding: 0;
   background: linear-gradient(90deg, color-mix(in srgb, var(--group) 18%, transparent), color-mix(in srgb, var(--group) 6%, transparent) 70%);
@@ -138,6 +138,15 @@ tbody.group tr.group-head > td {
 .group-track { height: 2px; background: color-mix(in srgb, var(--group) 15%, transparent); }
 .group-track div { height: 100%; background: var(--group); box-shadow: 0 0 6px var(--group); transition: width .6s ease; }
 tbody.group-gap td { border: 0; padding: 0; height: 12px; }
+tbody.group tr.group-toggle > td { padding: 0 6px 2px; text-align: right; }
+.group-toggle button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 20px; padding: 0; margin: 0; border: 0; border-radius: 4px;
+  background: none; color: var(--group); cursor: pointer;
+}
+.group-toggle button:hover { background: color-mix(in srgb, var(--group) 18%, transparent); }
+.group-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.group-toggle svg.open { transform: rotate(180deg); }
 .tag.pick { background: var(--group); color: var(--bg); font-weight: 600; margin-right: 2px; }
 @media (max-width: 700px) { .group-bar { flex-wrap: wrap; } .group-name .sub { display: block; margin-left: 0; } }
 /* Media and timer are shown once in the group header, so soften the repeats. */
@@ -183,6 +192,7 @@ tbody.group tr:not(.group-head) > td:first-child strong { font-weight: 500; }
   tbody.group tr.cand > td { background: none; border: 0; border-radius: 0; box-shadow: none; }
   tbody.group tr.cand { border-bottom-color: color-mix(in srgb, var(--group) 22%, var(--border)); }
   tbody.group tr.cand:last-child { border-bottom: 0; }
+  tbody.group tr.group-toggle, tbody.group tr.group-toggle > td { display: block; border: 0; border-radius: 0; background: none; }
   tbody.group tr.group-head, tbody.group tr.group-head > td { display: block; border: 0; border-radius: 0; }
   tbody.group-gap { height: 12px; }
   tbody.group-gap tr { display: none; }
