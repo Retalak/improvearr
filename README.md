@@ -12,6 +12,171 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 > [!WARNING]
 > **Beta software.** improvearr is in beta, and not every feature has been extensively tested. Reasonable testing, security measures and vulnerability scanning have been done, but there may be rough edges. Please report any bugs or security issues you find.
 
+## Installing
+
+improvearr runs as a single program with a built-in web UI, listening on port `7979`. It keeps its settings in `config.yml` and its state in an SQLite database (`improvearr.db`) next to it. Pick one of these:
+
+- **[Docker Compose](#docker-compose-recommended)** (recommended) or **[docker run](#docker-run)**: images for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
+- **[Release binary](#release-binary)**: Linux (amd64, arm64, armv7), macOS (Intel and Apple Silicon) and Windows (amd64, arm64).
+- **[Build from source](#build-from-source-advanced)** (advanced).
+
+Then [set up Sonarr/Radarr and your sources](#setup) and start in [dry run](#dry-run).
+
+### Docker Compose (recommended)
+
+1. Make a folder for improvearr's config and give it to the user the container runs as (`1000`):
+   ```bash
+   mkdir -p improvearr/config && cd improvearr
+   ```
+   ```bash
+   curl -fsSL -o config/config.yml https://raw.githubusercontent.com/Retalak/improvearr/main/config.example.yml
+   ```
+   ```bash
+   sudo chown -R 1000:1000 ./config
+   ```
+2. Edit `config/config.yml`: the URLs and API keys of Sonarr/Radarr, your download clients, and Prowlarr/Tracearr if you use them. Leave `dry_run: true` on for now.
+3. Save this as `docker-compose.yml` (it's also in the repository as [`docker-compose.example.yml`](docker-compose.example.yml)):
+   ```yaml
+   services:
+     improvearr:
+       image: ghcr.io/retalak/improvearr:latest
+       container_name: improvearr
+       restart: unless-stopped
+       ports:
+         - "7979:7979"
+       environment:
+         - TZ=Europe/London
+       volumes:
+         - ./config:/config
+   ```
+   Put it on the same Docker network as Sonarr, Radarr and your download clients, so improvearr can reach them by container name (`http://sonarr:8989`).
+4. Start it, then open `http://<host>:7979` and set up a login:
+   ```bash
+   docker compose up -d
+   ```
+
+**Image tags**
+
+| Tag | What it is |
+|---|---|
+| `latest` | The newest stable release. |
+| `0.1.0` | That exact release. Pin this to upgrade only when you choose. |
+| `0.1` | The newest `0.1.x` release. |
+| `edge` | The latest build of the `main` branch. May be unstable. |
+
+**User and permissions.** The image runs as user and group `1000`, not root, and `/config` must be writable by it. If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
+
+**Logs:** `docker logs improvearr`. The activity log is also in the UI's *Logs* tab and in `config/improvearr.log`.
+
+### docker run
+
+```bash
+docker run -d --name improvearr --restart unless-stopped \
+  -p 7979:7979 -e TZ=Europe/London \
+  -v "$PWD/config:/config" \
+  ghcr.io/retalak/improvearr:latest
+```
+
+Prepare `./config` as in step 1 above first.
+
+### Release binary
+
+Each [release](https://github.com/Retalak/improvearr/releases) has an archive per system, with the program, this README, the licence and `config.example.yml`. The UI is built in, so nothing else is needed.
+
+**Linux and macOS**
+
+1. Download the archive for your system (`linux_amd64`, `linux_arm64`, `linux_armv7`, `darwin_amd64` for Intel Macs, `darwin_arm64` for Apple Silicon) and unpack it:
+   ```bash
+   tar -xzf improvearr_0.1.0_linux_amd64.tar.gz
+   ```
+2. Copy the example config and edit it:
+   ```bash
+   cp config.example.yml config.yml
+   ```
+3. Run it from that folder; the database and activity log are created next to `config.yml`:
+   ```bash
+   ./improvearr -config config.yml
+   ```
+4. Open http://localhost:7979.
+
+On macOS, a binary downloaded with a browser is blocked by Gatekeeper because it isn't signed by Apple. Allow it once with:
+
+```bash
+xattr -d com.apple.quarantine ./improvearr
+```
+
+**Windows**
+
+Download `improvearr_0.1.0_windows_amd64.zip` (or `windows_arm64`), unzip it, copy `config.example.yml` to `config.yml` in the same folder and edit it. Then run `improvearr.exe` from that folder in a terminal (PowerShell: `.\improvearr.exe -config config.yml`) and open http://localhost:7979.
+
+**Running as a service (Linux, systemd)**
+
+```bash
+sudo useradd --system --home-dir /var/lib/improvearr --create-home --shell /usr/sbin/nologin improvearr
+```
+```bash
+sudo install -m 755 improvearr /usr/local/bin/improvearr
+```
+```bash
+sudo install -o improvearr -g improvearr -m 600 config.example.yml /var/lib/improvearr/config.yml
+```
+
+Edit `/var/lib/improvearr/config.yml`, then save this as `/etc/systemd/system/improvearr.service`:
+
+```ini
+[Unit]
+Description=improvearr
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=improvearr
+Group=improvearr
+WorkingDirectory=/var/lib/improvearr
+ExecStart=/usr/local/bin/improvearr -config /var/lib/improvearr/config.yml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now improvearr
+```
+
+Logs: `journalctl -u improvearr -f`.
+
+**Checking a download.** Each release has a `checksums.txt` (`sha256sum -c checksums.txt --ignore-missing`), and every file carries signed build provenance from GitHub Actions: `gh attestation verify <file> --repo Retalak/improvearr`.
+
+### Build from source (advanced)
+
+Needs Go 1.26 and Node.js 22.
+
+```bash
+git clone https://github.com/Retalak/improvearr.git && cd improvearr
+```
+```bash
+make all                           # builds the UI (web/) and the Go binary into bin/
+```
+```bash
+cp config.example.yml config.yml   # fill in URLs, API keys, download clients
+```
+```bash
+./bin/improvearr -config config.yml
+```
+
+To build the Docker image yourself instead, use `make docker`, or replace `image:` with `build: .` in the compose file and run `docker compose up -d --build`.
+
+### Upgrading
+
+- **Docker:** `docker compose pull && docker compose up -d`. With a pinned tag, change it to the new version first.
+- **Binary:** stop improvearr, replace the binary, start it again.
+
+Check the [changelog](CHANGELOG.md) before upgrading. When a new version changes the database's layout, improvearr upgrades the database itself at start-up, and first saves a copy of the old one next to it as `improvearr.db.v<N>.bak`. To go back to the earlier version, stop improvearr and put that copy back in place of `improvearr.db`. An older improvearr refuses to start with a database from a newer one, rather than risk damaging it.
+
+`improvearr --version` prints the version you're running; the web UI shows it at the bottom of the sidebar.
+
 ## Rules
 
 | Rule | What it does | Default | Example |
@@ -143,13 +308,7 @@ When you turn dry run off (no restart needed, see [Config changes](#config-chang
 
 ## Running
 
-```bash
-cp config.example.yml config.yml   # fill in URLs, API keys, download clients
-make all                           # builds the UI (web/) and the Go binary
-./bin/improvearr -config config.yml
-```
-
-Open http://localhost:7979. The UI has these tabs:
+See [Installing](#installing) to get improvearr running. Then open http://localhost:7979 (or your server's address). The UI has these tabs:
 - **Queue:** held releases and when each is due, with *Grab now* and *Reject* buttons.
 - **Active:** downloads and pending imports, with progress and why they are waiting, plus an *Import now* button that skips the schedule and playback check.
 - **Upgraded**, **Rejected** and **All releases:** history.
@@ -341,16 +500,6 @@ If a Sonarr/Radarr instance, download client or Tracearr rejects improvearr's AP
 
 The file rotates at midnight to `improvearr.YYYY-MM-DD.log`, and `retain_days` (default 14) of these are kept. The API serves it at `GET /api/v1/logs?lines=N` and as a server-sent event stream at `GET /api/v1/logs/stream`. If you run a reverse proxy, turn off response buffering for the stream; improvearr already sends `X-Accel-Buffering: no` for nginx.
 
-Docker: `docker compose -f docker-compose.example.yml up -d --build` (the config goes in `./config/config.yml`).
-
-The image runs as user and group `1000`, not root. The config folder must be writable by that user:
-
-```bash
-sudo chown -R 1000:1000 ./config
-```
-
-If it isn't, improvearr stops at start-up with `permission denied (improvearr runs as user 1000: …)`. A new named volume is owned by `1000` already. To run as another user, set `user: "<uid>:<gid>"` in the compose file and give the folder to that user.
-
 ### Development
 
 ```bash
@@ -363,9 +512,28 @@ cd web && npm run dev     # UI with hot reload on :5173, proxies /api to :7979
 The *Vulnerability scan* workflow runs `govulncheck` and `npm audit` on every push to `main`, on pull requests, and every Monday. It fails when the Go code calls something with a known vulnerability, or when a package bundled into the UI has one. Findings in build tools such as `vite` are listed without failing it. To run the same checks locally:
 
 ```bash
-go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+go tool govulncheck ./...
 cd web && npm audit --omit=dev
 ```
+
+#### Database changes
+
+The database's layout has a version number (SQLite's `user_version`), and `internal/store/migrate.go` lists the steps that upgrade it, one per version. To change the layout, append a step there (an `ALTER TABLE`, a new index, ...). Never edit a step that has been released, or the schema in `schemaV1`: existing databases have already run them. Each step runs in a transaction with its version number, and improvearr saves a copy of the database before upgrading one.
+
+#### Releasing
+
+1. Move the *Unreleased* entries in [CHANGELOG.md](CHANGELOG.md) under the new version and date, and merge that to `main`.
+2. Tag the merge commit and push the tag:
+   ```bash
+   git tag -a v0.2.0 -m "improvearr 0.2.0"
+   ```
+   ```bash
+   git push origin v0.2.0
+   ```
+
+The *Release* workflow then runs the tests, builds the binaries with [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`), publishes the GitHub Release with checksums and build provenance, and pushes the Docker image to `ghcr.io/retalak/improvearr` with the version tags. A tag with a suffix, such as `v0.2.0-rc.1`, is published as a pre-release and doesn't move `latest` or `0.2`. Every push to `main` also publishes the `edge` image.
+
+To try the release build locally without publishing anything: `goreleaser release --snapshot --clean` (archives land in `dist/`).
 
 ## Layout
 
@@ -393,3 +561,7 @@ web/                   React + Vite UI (built into internal/web/dist)
 - [ ] **Upgrade counts** include only upgrades made through improvearr. Seeding counts from the *arrs' import history is planned.
 - [ ] More download clients (Transmission, Deluge, NZBGet), and notifications in the UI.
 - [ ] A "release age" rule (minimum time since publish, as well as the delay from first seen).
+
+## License
+
+improvearr is free software under the [GNU General Public License v3.0](LICENSE).

@@ -9,3 +9,4 @@ internal/web/dist/*
 !internal/web/dist/.gitkeep
 *.tsbuildinfo
 *.log
+/dist/

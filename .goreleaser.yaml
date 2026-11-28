@@ -1,0 +1,74 @@
+# GoReleaser builds the release binaries, archives and checksums, and creates
+# the GitHub Release, when a v* tag is pushed (.github/workflows/release.yml).
+# The Docker image is built in the same workflow from the Dockerfile.
+#
+# Try it locally without publishing:
+#   goreleaser release --snapshot --clean
+version: 2
+
+project_name: improvearr
+
+before:
+  hooks:
+    # The UI is embedded in the binary, so it is built once before every target.
+    - make ui
+
+builds:
+  - id: improvearr
+    main: ./cmd/improvearr
+    binary: improvearr
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    # Reproducible: file times come from the commit, not the build machine.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+    ignore:
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
+
+archives:
+  - id: improvearr
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # improvearr_0.1.0_linux_amd64.tar.gz, improvearr_0.1.0_linux_armv7.tar.gz, ...
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - config.example.yml
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  # GitHub's own release notes: the pull requests merged since the last tag.
+  use: github-native
+
+release:
+  github:
+    owner: Retalak
+    name: improvearr
+  # Tags such as v0.2.0-rc.1 are marked as pre-releases.
+  prerelease: auto
+  header: |
+    See [CHANGELOG.md](https://github.com/Retalak/improvearr/blob/{{ .Tag }}/CHANGELOG.md) for what changed.
+
+    **Docker:** `docker pull ghcr.io/retalak/improvearr:{{ .Version }}` (linux/amd64, linux/arm64, linux/arm/v7)
+
+    **Binaries:** download the archive for your system below, check it against `checksums.txt`, and see [Installing](https://github.com/Retalak/improvearr#installing) in the README. Build provenance can be checked with `gh attestation verify <file> --repo Retalak/improvearr`.
