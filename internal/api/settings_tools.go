@@ -54,7 +54,7 @@ func (s *Server) arrClient(ctx context.Context, req *entityRequest) (*arr.Client
 		return nil, settings.Invalid(fmt.Errorf("type must be sonarr or radarr, got %q", req.Type))
 	}
 	var ic config.ArrInstance
-	if err := s.settings.DecodeSettingsEntity(ctx, req.Config, &ic); err != nil {
+	if err := s.settings.DecodeSettingsEntity(ctx, req.Type, req.Config, &ic); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(ic.URL) == "" || ic.APIKey == "" {
@@ -119,7 +119,7 @@ func (s *Server) runTest(ctx context.Context, req *entityRequest) (string, error
 		return fmt.Sprintf("Connected to %s %s", want, st.Version), nil
 	case "download_client":
 		var dc config.DownloadClient
-		if err := s.settings.DecodeSettingsEntity(ctx, req.Config, &dc); err != nil {
+		if err := s.settings.DecodeSettingsEntity(ctx, req.Type, req.Config, &dc); err != nil {
 			return "", err
 		}
 		if strings.TrimSpace(dc.URL) == "" {
@@ -136,7 +136,7 @@ func (s *Server) runTest(ctx context.Context, req *entityRequest) (string, error
 		return "Connected", nil
 	case "prowlarr":
 		var pc config.Prowlarr
-		if err := s.settings.DecodeSettingsEntity(ctx, req.Config, &pc); err != nil {
+		if err := s.settings.DecodeSettingsEntity(ctx, req.Type, req.Config, &pc); err != nil {
 			return "", err
 		}
 		if strings.TrimSpace(pc.URL) == "" || pc.APIKey == "" {
@@ -150,7 +150,7 @@ func (s *Server) runTest(ctx context.Context, req *entityRequest) (string, error
 		return "Connected (no indexers were queried)", nil
 	case "tracearr":
 		var tc config.Tracearr
-		if err := s.settings.DecodeSettingsEntity(ctx, req.Config, &tc); err != nil {
+		if err := s.settings.DecodeSettingsEntity(ctx, req.Type, req.Config, &tc); err != nil {
 			return "", err
 		}
 		if strings.TrimSpace(tc.URL) == "" || tc.APIKey == "" {

@@ -159,6 +159,32 @@ func TestUnmaskRejectsForeignPlaceholders(t *testing.T) {
 	}
 }
 
+// A placeholder resolves only into the field it was handed out for (at any
+// list position), and only while its entry keeps its URL.
+func TestUnmaskKeepsSecretsWithTheirField(t *testing.T) {
+	old, _ := Parse([]byte(sample))
+	for body, ok := range map[string]bool{
+		// The sonarr entry moved down the list: still its own key.
+		`{"sonarr":[{"name":"new","url":"http://new","api_key":"x"},{"name":"tv","url":"http://sonarr:8989/","api_key":"<secret:sonarr.0.api_key>"}]}`: true,
+		// Its URL changed: the key must be entered again.
+		`{"sonarr":[{"name":"tv","url":"http://attacker","api_key":"<secret:sonarr.0.api_key>"}]}`: false,
+		// Another setting's secret.
+		`{"sonarr":[{"name":"tv","url":"http://qb:8080","api_key":"<secret:download_clients.0.password>"}]}`:           false,
+		`{"sonarr":[{"name":"tv","url":"http://sonarr:8989","api_key":"<secret:server.api_key>"}]}`:                    false,
+		`{"download_clients":[{"name":"qb","url":"http://qb:8080","api_key":"<secret:download_clients.0.password>"}]}`: false,
+		// A secret in a field that isn't one.
+		`{"sonarr":[{"name":"tv","url":"<secret:sonarr.0.api_key>"}]}`: false,
+	} {
+		n, err := FromJSON([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Unmask(n, old); (err == nil) != ok {
+			t.Errorf("Unmask(%s) = %v, want ok %t", body, err, ok)
+		}
+	}
+}
+
 func TestEmptyFile(t *testing.T) {
 	old, err := Parse([]byte("# nothing yet\n"))
 	if err != nil {

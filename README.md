@@ -182,7 +182,7 @@ The web UI login is kept in improvearr's database, not in `config.yml`. The user
 docker exec improvearr improvearr reset-login   # in Docker
 ```
 
-Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends it. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
+Signing in sets a cookie that lasts 30 days and is scoped to improvearr's path (`url_base`, or `/`); **Sign out** at the bottom of the sidebar ends the session on the server too, so a copy of the cookie stops working. Changing the username, password or API key signs every browser out. After 10 failed sign-ins within 15 minutes from one address, improvearr refuses sign-ins from that address until the oldest failure is 15 minutes old. Behind a reverse proxy every client has the proxy's address. Sending the same wrong credentials again doesn't count as another failure, so a proxy that forwards its own basic auth header doesn't trigger the limit. Forms and API calls that change something are refused when a browser sends them from another site. improvearr doesn't use the browser's basic auth prompt, because browsers send those credentials to every path under the one that asked for them, so with improvearr at the root of a site (`https://example.com/`) they'd also go to other apps on it (`https://example.com/sonarr`). Requests that already carry a basic auth `Authorization` header with the right username and password, such as from a script or a reverse proxy, are still let in.
 
 If you used an earlier version that asked for basic auth, your browser may keep sending those credentials to other apps until you restart it or clear its saved logins for the site.
 
@@ -223,7 +223,7 @@ secrets:
 - A setting and its `_file` can't both be set. A missing, unreadable or empty file is an error, so the config isn't loaded (on a reload, the running settings are kept).
 - The files are watched along with `config.yml`. When one changes, such as a rotated secret, improvearr reloads.
 - The Settings page shows these secrets as *Read from &lt;path&gt;*. You change them in the file, not in the page, and saving the page leaves the `_file` settings as they are.
-- Keep the files readable only by the user improvearr runs as (`chmod 400`).
+- Keep the files readable only by the user improvearr runs as (`chmod 400`). improvearr does this itself for `config.yml` (and its `.bak`), the database and the activity log: it sets them to `0600` when it starts and whenever it writes them.
 
 ### Reverse proxy
 
@@ -267,7 +267,7 @@ The **Settings** page edits `config.yml` and applies the change at once, the sam
 
 - Comments, blank lines and key order are kept wherever the setting is still there. Keys improvearr doesn't know about are left alone, and values that come from the environment (`IMPROVEARR_API_KEY`, `IMPROVEARR_URL_BASE`) are not written into the file.
 - The previous version of the file is saved as `config.yml.bak` next to it.
-- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
+- API keys and passwords are never sent to the browser. Saved ones show as *saved*; type a new value to replace one. A saved secret is only sent to the URL it was saved with: if you change an entry's URL, enter its API key or password again. Secrets read from files (`_file` settings) show the file's path and can't be changed in the page.
 - **Test connection** (on each Sonarr/Radarr instance, download client, Prowlarr and Tracearr) connects with the settings as they are in the form, before you save, using the saved secret for any you haven't retyped. For Sonarr/Radarr it also checks that the app at that address is the right one. The Prowlarr test only calls Prowlarr's status endpoint, so no indexer is queried.
 - The **Quality profiles** rule lists each instance's quality profiles to add with one click (the global rules list every instance's). Names that match no profile are flagged.
 - Settings that need a restart are marked *restart*. Once saved, a warning at the top of the page lists them until improvearr is restarted.

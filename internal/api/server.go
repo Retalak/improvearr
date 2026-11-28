@@ -39,6 +39,7 @@ type Server struct {
 	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
 	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
 	login    *auth.Manager            // set by SetLogin; nil = no login (the UI is open)
+	limiter  *auth.Limiter            // failed sign-ins per client
 }
 
 // SetLogin sets the UI login. Without one the UI is open to anyone. Call it
@@ -51,7 +52,7 @@ type Settings interface {
 	Settings(ctx context.Context) (*settings.Snapshot, error)
 	SaveSettings(ctx context.Context, doc []byte, version string) (*settings.Result, error)
 	RegenerateAPIKey(ctx context.Context) (string, error)
-	DecodeSettingsEntity(ctx context.Context, doc []byte, out any) error
+	DecodeSettingsEntity(ctx context.Context, kind string, doc []byte, out any) error
 }
 
 // SetSettings lets the Settings page edit the config through st. Call it
@@ -59,7 +60,8 @@ type Settings interface {
 func (s *Server) SetSettings(st Settings) { s.settings = st }
 
 func New(cfg *config.Config, eng *engine.Engine, st *store.Store, act *activity.Log, ui fs.FS, log *slog.Logger, version string) *Server {
-	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{})}
+	s := &Server{eng: eng, store: st, act: act, ui: ui, log: log, version: version, done: make(chan struct{}),
+		limiter: auth.NewLimiter(loginMaxFailures, loginWindow)}
 	s.cfg.Store(cfg)
 	return s
 }
@@ -114,7 +116,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("POST /setup", s.setupForm)
 	mux.HandleFunc("GET /", s.serveUI)
-	return withBase(s.cfg.Load().Server.URLBase, s.auth(mux))
+	return crossOriginProtection(withBase(s.cfg.Load().Server.URLBase, s.auth(mux)))
+}
+
+// crossOriginProtection refuses requests that change something (POST, PUT
+// and so on) when a browser sends them from another site. Without it, any
+// web page could post the setup form and turn the login off, or sign the
+// browser out. Requests from other programs (autobrr, scripts) send none of
+// the headers it reads, and are let through.
+func crossOriginProtection(next http.Handler) http.Handler {
+	p := http.NewCrossOriginProtection()
+	p.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+	}))
+	return p.Handler(next)
 }
 
 // withBase serves next under the sub path base (server.url_base), so routes
@@ -150,9 +165,15 @@ func withBase(base string, next http.Handler) http.Handler {
 // Until a login is set up, the UI shows the setup page instead (setup.go).
 func (s *Server) auth(next http.Handler) http.Handler {
 	eq := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
-	basicOK := func(r *http.Request) bool {
-		u, p, ok := r.BasicAuth()
-		return ok && s.login.Check(u, p)
+	// basicOK checks a basic auth header, if r has one. tooMany is set when
+	// its client has failed to sign in too often lately.
+	basicOK := func(r *http.Request) (ok, tooMany bool) {
+		u, p, has := r.BasicAuth()
+		if !has || s.login.Mode() != auth.Enabled {
+			return false, false
+		}
+		ok, wait := s.checkLogin(r, u, p)
+		return ok, wait > 0
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srv := s.cfg.Load().Server
@@ -162,11 +183,18 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			if key == "" {
 				key = r.URL.Query().Get("apikey")
 			}
-			if (key != "" && eq(key, srv.APIKey)) || basicOK(r) {
+			if key != "" && eq(key, srv.APIKey) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
+			switch ok, tooMany := basicOK(r); {
+			case ok:
+				next.ServeHTTP(w, r)
+			case tooMany:
+				writeErr(w, http.StatusTooManyRequests, errors.New("too many failed sign-ins; try again later"))
+			default:
+				writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing api key"))
+			}
 			return
 		}
 		switch s.login.Mode() {
@@ -185,8 +213,15 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			http.Error(w, "set up a login first", http.StatusUnauthorized)
 			return
 		}
-		if sessionOK(r, srv, s.login.Secret()) || basicOK(r) ||
-			(r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout")) {
+		if r.Method == http.MethodPost && (r.URL.Path == "/login" || r.URL.Path == "/logout") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.sessionOK(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if ok, _ := basicOK(r); ok {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -105,10 +105,20 @@ func Open(opts Options) (*Log, error) {
 	return l, nil
 }
 
+// fileMode is the log files' permissions: only improvearr's user can read
+// them, as they name releases, instances and errors from its services.
+const fileMode = 0o600
+
 func (l *Log) openLocked() error {
-	f, err := os.OpenFile(l.opts.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(l.opts.Path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return err
+	}
+	// A file created by an earlier version (0644) is tightened, as are the
+	// days rotated from it. Best effort: the file may belong to another user.
+	_ = f.Chmod(fileMode)
+	for _, rotated := range l.rotatedFiles() {
+		_ = os.Chmod(rotated, fileMode)
 	}
 	l.f, l.day = f, l.now().Format("2006-01-02")
 	return nil
@@ -129,7 +139,7 @@ func (l *Log) rotateLocked(day string) {
 	if _, err := os.Stat(dst); err == nil {
 		// Already a file for that day (e.g. clock change): append to it.
 		if b, err := os.ReadFile(l.opts.Path); err == nil {
-			if f, err := os.OpenFile(dst, os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+			if f, err := os.OpenFile(dst, os.O_WRONLY|os.O_APPEND, fileMode); err == nil {
 				_, _ = f.Write(b)
 				_ = f.Close()
 				_ = os.Remove(l.opts.Path)
@@ -320,7 +330,7 @@ func (l *Log) Reconfigure(path string, retainDays int) error {
 			}
 		}
 		// Check the new file can be opened before letting go of the old one.
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 		if err != nil {
 			return err
 		}
