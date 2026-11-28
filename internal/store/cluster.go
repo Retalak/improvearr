@@ -233,3 +233,19 @@ func (s *Store) RecentlyPushed(ctx context.Context, groupKey string, since time.
 	}
 	return title, err == nil, err
 }
+
+// ImportedOverlapping returns the title of the release of a group most
+// recently imported since since that imported one of itemIDs, or "".
+func (s *Store) ImportedOverlapping(ctx context.Context, groupKey string, itemIDs []int, since time.Time) (string, error) {
+	cs, err := s.query(ctx, `WHERE group_key=? AND status=? AND decided_at>=? ORDER BY decided_at DESC, id DESC`,
+		groupKey, StatusImported, unix(since))
+	if err != nil {
+		return "", err
+	}
+	for _, c := range cs {
+		if slices.ContainsFunc(c.Owned(), func(id int) bool { return slices.Contains(itemIDs, id) }) {
+			return c.Title, nil
+		}
+	}
+	return "", nil
+}

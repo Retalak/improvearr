@@ -24,7 +24,7 @@ import (
 type outcome int
 
 const (
-	beaten  outcome = iota // better releases won its episodes: superseded
+	beaten  outcome = iota // better releases won its episodes: waits for them, in case they fail
 	picked                 // downloaded, importing its owned episodes
 	waiting                // its episodes are in flight in another release: stays held
 )
@@ -99,14 +99,52 @@ func choose(held []store.Candidate, evs map[int64]*evaluation, busy map[int]bool
 }
 
 // grabPerItem re-checks a due group's releases in import mode, chooses between
-// them episode by episode (see choose), and starts the downloads. busy are the
-// episodes of the group's releases in flight.
-func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.Candidate, busy map[int]bool) error {
+// them episode by episode (see choose), and starts the downloads. inflight are
+// the group's releases downloading or importing.
+//
+// A beaten release is not dropped: it stays held, waiting for the releases
+// that beat it. If they fail (to start, to download or to import) it is
+// chosen again; once one is imported it is re-checked against the result,
+// and superseded if it is no longer an upgrade.
+func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.Candidate, inflight []store.Candidate) error {
 	dry := inst.Config.DryRun
+	busy := map[int]string{} // episode -> the in-flight release importing it
+	for _, c := range inflight {
+		for _, id := range c.Owned() {
+			busy[id] = c.Title
+		}
+	}
+	busySet := map[int]bool{}
+	for id := range busy {
+		busySet[id] = true
+	}
+	// waitReason says what a held release waiting on in-flight episodes waits for.
+	waitReason := func(c *store.Candidate) string {
+		title := ""
+		for _, id := range c.ItemIDs {
+			if t, ok := busy[id]; ok {
+				title = t
+				break
+			}
+		}
+		if dry {
+			return "dry run: would wait for " + title + ", in flight with some of its episodes"
+		}
+		return "waiting: " + title + " is in flight with some of its episodes"
+	}
+
 	evs := map[int64]*evaluation{}
 	var live []store.Candidate
 	for i := range held {
 		c := &held[i]
+		if !slices.ContainsFunc(c.ItemIDs, func(id int) bool { return !busySet[id] }) {
+			// Every episode is in flight in another release: nothing to choose
+			// yet, so don't spend calls to the *arr re-checking it.
+			if err := e.setReason(ctx, c, waitReason(c)); err != nil {
+				return err
+			}
+			continue
+		}
 		if dry {
 			// Nothing changes in dry run: a release that is no longer an upgrade
 			// stays held, and is only marked.
@@ -126,7 +164,14 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 			}
 			continue
 		}
-		ev, err := e.recheck(ctx, inst, c)
+		// A release of the group imported since this one arrived, for some of
+		// the same episodes, is what this one waited for: if it is no longer an
+		// upgrade, that release superseded it.
+		by, err := e.store.ImportedOverlapping(ctx, c.GroupKey, c.ItemIDs, c.FirstSeen)
+		if err != nil {
+			return err
+		}
+		ev, err := e.recheck(ctx, inst, c, by)
 		if errors.Is(err, errQueueWait) {
 			return nil
 		}
@@ -139,7 +184,7 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		}
 	}
 
-	choices := choose(live, evs, busy)
+	choices := choose(live, evs, busySet)
 	byID := map[int64]*store.Candidate{}
 	for i := range live {
 		byID[live[i].ID] = &live[i]
@@ -153,25 +198,19 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 		ch := choices[c.ID]
 		switch ch.outcome {
 		case waiting:
-			reason := waitingInFlight
-			if dry {
-				reason = "dry run: would wait for another release for this item"
-			}
-			if err := e.setReason(ctx, c, reason); err != nil {
+			if err := e.setReason(ctx, c, waitReason(c)); err != nil {
 				return err
 			}
 		case beaten:
-			reason := "a better release was chosen"
+			winner := "a better release"
 			if w := byID[ch.winner]; w != nil {
-				reason += ": " + w.Title
+				winner = w.Title
 			}
+			reason := "waiting: a better release was chosen (" + winner + "); kept in case it fails"
 			if dry {
-				if err := e.setReason(ctx, c, "dry run: "+reason); err != nil {
-					return err
-				}
-				continue
+				reason = "dry run: a better release would be chosen (" + winner + "); this one would wait in case it fails"
 			}
-			if err := e.store.SetStatus(ctx, c.ID, store.StatusSuperseded, reason); err != nil {
+			if err := e.setReason(ctx, c, reason); err != nil {
 				return err
 			}
 		case picked:

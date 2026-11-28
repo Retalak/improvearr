@@ -43,8 +43,17 @@ func TestClusterPackJoinsEpisodeHold(t *testing.T) {
 	if got := h.downloads(); !slices.Equal(got, []string{pack1080}) {
 		t.Fatalf("only the pack should download, got %v", got)
 	}
-	if got := h.get(t, ep.ID); got.Status != store.StatusSuperseded {
-		t.Fatalf("the pack covers the episode: got %s (%s)", got.Status, got.Reason)
+	if got := h.get(t, ep.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, "better release was chosen ("+pack1080+")") {
+		t.Fatalf("the episode should wait on the pack: got %s (%s)", got.Status, got.Reason)
+	}
+
+	// Once the pack is imported the episode is no longer an upgrade: superseded by it.
+	h.client.finishAll()
+	h.e.Tick(ctx)
+	h.e.Tick(ctx)
+	if got := h.get(t, ep.ID); got.Status != store.StatusSuperseded ||
+		!strings.HasPrefix(got.Reason, "a better release was imported: "+pack1080+"; ") {
+		t.Fatalf("the pack superseded the episode: got %s (%s)", got.Status, got.Reason)
 	}
 }
 
@@ -192,7 +201,7 @@ func TestClusterDryRun(t *testing.T) {
 		e1.ID:      "dry run: would download via qbit",
 		e4.ID:      "dry run: would download via qbit",
 		pack.ID:    "dry run: would download via qbit for S02E02–E03 (2 of its 4 episodes)",
-		e1worse.ID: "dry run: a better release was chosen: " + e1.Title,
+		e1worse.ID: "dry run: a better release would be chosen (" + e1.Title + "); this one would wait in case it fails",
 	}
 	for id, w := range want {
 		if got := h.get(t, id); got.Reason != w {
@@ -216,8 +225,8 @@ func TestClusterPackBelowThresholdAfterSplit(t *testing.T) {
 	e3 := h.submit(t, "Show.S02E03.1080p.WEB-DL") // worse than the pack: same quality, pack wins the tie
 	*h.now = h.now.Add(time.Hour)
 	h.e.Tick(ctx)
-	if got := h.get(t, pack.ID); got.Status != store.StatusSuperseded || !strings.Contains(got.Reason, e1.Title) {
-		t.Fatalf("pack keeps 2 of 4 < 75%%: %s (%s)", got.Status, got.Reason)
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, e1.Title) {
+		t.Fatalf("pack keeps 2 of 4 < 75%% and should wait: %s (%s)", got.Status, got.Reason)
 	}
 	if got := h.downloads(); !slices.Equal(got, []string{e1.Title, e2.Title, e3.Title}) {
 		t.Fatalf("the three episodes should download, got %v", got)
@@ -232,8 +241,8 @@ func TestClusterMultiEpisodeFileIsWhole(t *testing.T) {
 	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL.GOOD")
 	*h.now = h.now.Add(time.Hour)
 	h.e.Tick(ctx)
-	if got := h.get(t, double.ID); got.Status != store.StatusSuperseded {
-		t.Fatalf("double episode lost E02: %s (%s)", got.Status, got.Reason)
+	if got := h.get(t, double.ID); got.Status != store.StatusHeld || !strings.Contains(got.Reason, e2.Title) {
+		t.Fatalf("double episode lost E02 and should wait: %s (%s)", got.Status, got.Reason)
 	}
 	if got := h.downloads(); !slices.Equal(got, []string{e2.Title}) {
 		t.Fatalf("got %v", got)
@@ -262,7 +271,7 @@ func TestClusterInFlightEpisodes(t *testing.T) {
 	h.e.Tick(ctx)
 	pack = h.submit(t, pack1080)
 	h.e.Tick(ctx)
-	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || got.Reason != waitingInFlight {
+	if got := h.get(t, pack.ID); got.Status != store.StatusHeld || got.Reason != "waiting: "+e1.Title+" is in flight with some of its episodes" {
 		t.Fatalf("pack needs every episode and should wait: %s (%s)", got.Status, got.Reason)
 	}
 }
@@ -408,5 +417,61 @@ func TestEpisodesLabel(t *testing.T) {
 	}
 	if got := episodesLabel(items, []int{7, 2, 3, 4, 6, 1}); got != "S01E09, S02E01–E03, S02E06, S03E01" {
 		t.Fatal(got)
+	}
+}
+
+// A beaten release waits for the release that beat it, and is chosen if that
+// one fails to start.
+func TestClusterBeatenChosenWhenWinnerFailsToStart(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	// The best release is usenet, and no usenet client is configured.
+	best, err := h.e.Submit(ctx, "sonarr", Release{Title: "Show.S02E01.1080p.WEB-DL.GOOD", DownloadURL: "http://x/nzb",
+		Protocol: "usenet", Indexer: "idx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := h.submit(t, "Show.S02E01.1080p.WEB-DL")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if got := h.get(t, best.ID); got.Status != store.StatusFailed {
+		t.Fatalf("best: %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.get(t, next.ID); got.Status != store.StatusHeld {
+		t.Fatalf("next should still be held: %s (%s)", got.Status, got.Reason)
+	}
+	h.e.Tick(ctx)
+	if got := h.get(t, next.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("next should be chosen once the best failed: %s (%s)", got.Status, got.Reason)
+	}
+}
+
+// ...and if that one fails later, while downloading.
+func TestClusterBeatenChosenWhenWinnerFailsDownloading(t *testing.T) {
+	ctx := context.Background()
+	h := setupPack(t, "import", hourDelay, "WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+	pack := h.submit(t, pack1080)
+	e2 := h.submit(t, "Show.S02E02.1080p.WEB-DL")
+	*h.now = h.now.Add(time.Hour)
+	h.e.Tick(ctx)
+	if got := h.downloads(); !slices.Equal(got, []string{pack1080}) {
+		t.Fatalf("the pack wins the tie: %v", got)
+	}
+	for i := 0; i < 3; i++ { // waiting doesn't re-check it against Sonarr, and doesn't drop it
+		h.e.Tick(ctx)
+	}
+	if got := h.get(t, e2.ID); got.Status != store.StatusHeld || got.Reason != "waiting: "+pack1080+" is in flight with some of its episodes" {
+		t.Fatalf("E02 should wait on the pack: %s (%s)", got.Status, got.Reason)
+	}
+
+	if err := h.client.Remove(ctx, "hash-"+pack1080, true); err != nil { // the torrent vanishes from the client
+		t.Fatal(err)
+	}
+	h.e.Tick(ctx) // the pack fails; E02 is chosen in the same tick
+	if got := h.get(t, pack.ID); got.Status != store.StatusFailed {
+		t.Fatalf("pack: %s (%s)", got.Status, got.Reason)
+	}
+	if got := h.get(t, e2.ID); got.Status != store.StatusDownloading {
+		t.Fatalf("E02 should download now: %s (%s)", got.Status, got.Reason)
 	}
 }
