@@ -169,7 +169,7 @@ A key is not valid if it's shorter than 32 characters or is the placeholder from
 
 The web UI login is kept in improvearr's database, not in `config.yml`. The username and password are stored together as one bcrypt hash, so neither can be read back from the database, not even the username.
 
-**First start.** Until a login is set up, the UI shows a setup page instead of the app. Choose a username and password there and you're signed in. Or tick the box and choose **Continue without a login**. That's only safe if improvearr is protected another way, such as a reverse proxy that asks for its own login, or a network only you can reach: without a login, anyone who can reach improvearr can change its settings and read its API key. While no login is set up, the UI isn't served at all. The API still needs the API key.
+**First start.** Until a login is set up, the UI shows a setup page instead of the app. Choose a username and a password of at least 8 characters there and you're signed in. Or click **Continue without a login** below the form, tick the box and confirm. That's only safe if improvearr is protected another way, such as a reverse proxy that asks for its own login, or a network only you can reach: without a login, anyone who can reach improvearr can change its settings and read its API key. While no login is set up, the UI isn't served at all. The API still needs the API key.
 
 **Changing it.** *Settings → Security → Login* changes the username and password, turns the login off, or sets one up again. Changing or turning off the login needs the current username and password. A change takes effect at once and signs every other browser out.
 
