@@ -46,8 +46,7 @@ func main() {
 }
 
 // permissionHint adds what to do to a permission error from a file
-// improvearr needs, typically after the Docker image moved from root to user
-// 1000 and the config folder still belongs to root.
+// improvearr needs, typically a config folder owned by another user.
 func permissionHint(err error) error {
 	if errors.Is(err, fs.ErrPermission) {
 		return fmt.Errorf("%w (improvearr runs as user %d: make its config folder and files owned by that user, "+

@@ -150,7 +150,7 @@ export interface CandidatePage {
 // exclude: only releases the *arr matched to something; only: only those it matched to nothing.
 export type UnmatchedFilter = '' | 'exclude' | 'only'
 
-export interface PageQuery {
+interface PageQuery {
   statuses?: Status[]
   limit: number
   offset: number
@@ -163,7 +163,7 @@ export interface PageQuery {
 
 // config.yml as the Settings page edits it: the file's own values (unset
 // fields absent), secrets replaced by "<secret:path>" placeholders.
-export type ConfigDoc = Record<string, unknown>
+type ConfigDoc = Record<string, unknown>
 
 export interface SettingsSnapshot {
   version: string
@@ -176,7 +176,7 @@ export interface SettingsSnapshot {
 // What a connection test or profile list is for: an instance, download client, Prowlarr or Tracearr.
 export type EntityType = 'sonarr' | 'radarr' | 'download_client' | 'prowlarr' | 'tracearr'
 
-export interface TestResult {
+interface TestResult {
   ok: boolean
   message: string
 }
@@ -190,7 +190,7 @@ export interface Profile {
 // up (or turned off) on the setup page.
 export type LoginMode = 'unset' | 'enabled' | 'disabled'
 
-export interface LoginChange {
+interface LoginChange {
   current_username?: string
   current_password?: string
   username: string

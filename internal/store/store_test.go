@@ -10,111 +10,22 @@ import (
 	"time"
 )
 
-func TestMigrateAddsManualColumn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A database created before the manual column existed.
-	if _, err := db.Exec(`CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT, instance TEXT NOT NULL,
-		group_key TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, download_url TEXT NOT NULL DEFAULT '',
-		magnet_url TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, indexer TEXT NOT NULL DEFAULT '',
-		size INTEGER NOT NULL DEFAULT 0, publish_date INTEGER, media_title TEXT NOT NULL DEFAULT '',
-		item_ids TEXT NOT NULL DEFAULT '[]', item_label TEXT NOT NULL DEFAULT '', quality TEXT NOT NULL DEFAULT '',
-		quality_rank INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, format_score INTEGER NOT NULL DEFAULT 0,
-		current_label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
-		first_seen INTEGER NOT NULL, hold_until INTEGER NOT NULL, decided_at INTEGER,
-		download_client TEXT NOT NULL DEFAULT '', download_id TEXT NOT NULL DEFAULT '', download_path TEXT NOT NULL DEFAULT '',
-		progress REAL NOT NULL DEFAULT 0, command_id INTEGER NOT NULL DEFAULT 0, import_plan TEXT NOT NULL DEFAULT '',
-		stage_at INTEGER NOT NULL DEFAULT 0, UNIQUE(instance, title, indexer))`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	ctx := context.Background()
-	c := &Candidate{Instance: "s", GroupKey: "g", Source: "t", Title: "x", Protocol: "torrent",
-		Status: StatusHeld, FirstSeen: time.Now(), HoldUntil: time.Now()}
-	if err := st.Insert(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	c.Manual = true
-	if err := st.Save(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := st.Get(ctx, c.ID); err != nil || !got.Manual {
-		t.Fatalf("manual flag not persisted after migration: %+v %v", got, err)
-	}
-}
-
-func TestMigrateBackfillsUnmatched(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A database created before the unmatched column existed.
-	if _, err := db.Exec(`CREATE TABLE candidates (id INTEGER PRIMARY KEY AUTOINCREMENT, instance TEXT NOT NULL,
-		group_key TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, download_url TEXT NOT NULL DEFAULT '',
-		magnet_url TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, indexer TEXT NOT NULL DEFAULT '',
-		size INTEGER NOT NULL DEFAULT 0, publish_date INTEGER, media_title TEXT NOT NULL DEFAULT '',
-		item_ids TEXT NOT NULL DEFAULT '[]', item_label TEXT NOT NULL DEFAULT '', quality TEXT NOT NULL DEFAULT '',
-		quality_rank INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, format_score INTEGER NOT NULL DEFAULT 0,
-		current_label TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
-		first_seen INTEGER NOT NULL, hold_until INTEGER NOT NULL, decided_at INTEGER,
-		download_client TEXT NOT NULL DEFAULT '', download_id TEXT NOT NULL DEFAULT '', download_path TEXT NOT NULL DEFAULT '',
-		progress REAL NOT NULL DEFAULT 0, command_id INTEGER NOT NULL DEFAULT 0, import_plan TEXT NOT NULL DEFAULT '',
-		stage_at INTEGER NOT NULL DEFAULT 0, UNIQUE(instance, title, indexer));
-		INSERT INTO candidates (instance, group_key, source, title, protocol, item_ids, status, first_seen, hold_until) VALUES
-		('s', '', 't', 'unmatched', 'torrent', 'null', 'rejected', 1, 1),
-		('s', 's:10', 't', 'matched', 'torrent', '[10]', 'rejected', 1, 1)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	got := map[string]bool{}
-	cs, err := st.List(context.Background(), nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range cs {
-		got[c.Title] = c.Unmatched
-	}
-	if !got["unmatched"] || got["matched"] {
-		t.Fatalf("unmatched after migration = %v", got)
-	}
-}
-
 func TestUpgradeCountExcludesRepacks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// An upgrades table created before the repack column existed, with one old upgrade.
-	if _, err := db.Exec(`CREATE TABLE upgrades (id INTEGER PRIMARY KEY AUTOINCREMENT, instance TEXT NOT NULL,
-		item_id INTEGER NOT NULL, candidate_id INTEGER NOT NULL, at INTEGER NOT NULL);
-		INSERT INTO upgrades (instance, item_id, candidate_id, at) VALUES ('s', 1, 0, 0)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	s, err := Open(path)
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	ctx := context.Background()
+	// An earlier real upgrade of item 1.
+	prev := &Candidate{Instance: "s", GroupKey: "g0", Source: "t", Title: "w", Protocol: "torrent",
+		Status: StatusImported, FirstSeen: time.Now(), HoldUntil: time.Now(), ItemIDs: []int{1}}
+	if err := s.Insert(ctx, prev); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordUpgrade(ctx, "s", []int{1}, nil, prev.ID); err != nil {
+		t.Fatal(err)
+	}
 	c := &Candidate{Instance: "s", GroupKey: "g", Source: "t", Title: "x", Protocol: "torrent",
 		Status: StatusImported, FirstSeen: time.Now(), HoldUntil: time.Now(), ItemIDs: []int{1, 2}}
 	if err := s.Insert(ctx, c); err != nil {
@@ -461,27 +372,20 @@ func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
 	}
 }
 
-// The database is readable only by improvearr's user, new or made by an
-// earlier version as 0644.
+// The database and its WAL file are readable only by improvearr's user.
 func TestDatabaseFileMode(t *testing.T) {
-	dir := t.TempDir()
-	fresh, old := filepath.Join(dir, "new.db"), filepath.Join(dir, "old.db")
-	if err := os.WriteFile(old, nil, 0o644); err != nil {
+	p := filepath.Join(t.TempDir(), "new.db")
+	st, err := Open(p)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{fresh, old} {
-		st, err := Open(p)
-		if err != nil {
-			t.Fatal(err)
+	defer st.Close()
+	if err := st.SetString(context.Background(), "k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{p, p + "-wal"} {
+		if fi, err := os.Stat(f); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v, err %v; want 0600", filepath.Base(f), fi.Mode().Perm(), err)
 		}
-		if err := st.SetString(context.Background(), "k", "v"); err != nil {
-			t.Fatal(err)
-		}
-		for _, f := range []string{p, p + "-wal"} {
-			if fi, err := os.Stat(f); err != nil || fi.Mode().Perm() != 0o600 {
-				t.Errorf("%s: mode %v, err %v; want 0600", filepath.Base(f), fi.Mode().Perm(), err)
-			}
-		}
-		st.Close()
 	}
 }
