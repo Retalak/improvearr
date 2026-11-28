@@ -431,3 +431,14 @@ input[type=time].input { width: auto; }
 .pager button:focus-visible, .pager select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pager select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 3px 6px; margin-left: 4px; }
 @media (max-width: 700px) { .pager { justify-content: center; } }
+
+/* Search and filters above the release lists. */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.filters input[type=search], .filters select { background: var(--panel); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 5px 8px; font: inherit; }
+.filters input[type=search] { flex: 1 1 220px; min-width: 0; max-width: 360px; }
+.filters select { cursor: pointer; }
+.filters input:focus-visible, .filters select:focus-visible, .filter-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filter-label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.filter-clear { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 4px 2px; font: inherit; }
+.filter-clear:hover { text-decoration: underline; }
+@media (max-width: 700px) { .filters input[type=search] { flex-basis: 100%; max-width: none; } }

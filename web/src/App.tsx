@@ -1,10 +1,19 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, apiURL, login, type Candidate, type CandidatePage, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
+import Filters, { defaultFilter, isDefaultFilter, type ReleaseFilter } from './Filters'
 import Logs from './Logs'
 import { Tooltip } from './Tooltip'
 import Settings from './settings/Settings'
 
 type Tab = 'queue' | 'active' | 'done' | 'rejected' | 'all' | 'logs' | 'settings'
+
+// Every status a release can have, for the All releases tab's status filter.
+const allStatuses: Status[] = [
+  'held', 'downloading', 'downloaded', 'importing', 'imported', 'pushed', 'rejected', 'superseded', 'expired', 'failed',
+]
+
+// Tabs that list releases the *arr matched to nothing (they are only ever rejected).
+const unmatchedTabs: Tab[] = ['rejected', 'all']
 
 const tabs: { id: Tab; label: string; statuses?: Status[]; hint: string }[] = [
   { id: 'queue', label: 'Queue', statuses: ['held'], hint: 'Qualifying upgrades waiting for their delay or schedule.' },
@@ -359,6 +368,13 @@ export default function App() {
     settingsDirty.current = false
     setTabState(t)
     setPage(1)
+    // The status filter's choices differ per tab; the rest carry over.
+    setFilterState((f) => ({ ...f, status: '' }))
+  }
+  const [filter, setFilterState] = useState<ReleaseFilter>(defaultFilter)
+  const setFilter = (f: ReleaseFilter) => {
+    setFilterState(f)
+    setPage(1)
   }
   const [status, setStatus] = useState<StatusResponse>()
   const [page, setPage] = useState(1)
@@ -375,7 +391,7 @@ export default function App() {
   }
   // Rows are tagged with the tab and page they were fetched for. While a newly opened tab or
   // page loads, the previous list stays up, dimmed and inert, laid out as the tab it came from.
-  const view = `${tab}:${page}:${pageSize}`
+  const view = `${tab}:${page}:${pageSize}:${JSON.stringify(filter)}`
   const [data, setData] = useState<{ tab: Tab; view: string } & CandidatePage>()
   const rows = data?.rows
   const rowsTab = data?.tab ?? tab
@@ -429,11 +445,15 @@ export default function App() {
         api.status(),
         tab !== 'settings' && tab !== 'logs'
           ? api.candidates({
-              statuses: tabs.find((t) => t.id === tab)?.statuses,
+              statuses: filter.status ? [filter.status] : tabs.find((t) => t.id === tab)?.statuses,
               limit: pageSize,
               offset: (page - 1) * pageSize,
               // The queue pages by entry, so a group's releases stay on one page.
               grouped: tab === 'queue',
+              q: filter.q,
+              instance: filter.instance,
+              protocol: filter.protocol,
+              unmatched: unmatchedTabs.includes(tab) ? filter.unmatched : '',
             })
           : undefined,
       ])
@@ -449,7 +469,7 @@ export default function App() {
     } catch (e) {
       if (viewRef.current === view) setError((e as Error).message)
     }
-  }, [tab, page, pageSize, view])
+  }, [tab, page, pageSize, view, filter])
 
   useEffect(() => {
     // Settings keeps its own sub-tab in the hash (#settings/rules).
@@ -539,6 +559,17 @@ export default function App() {
       </td>
     </tr>
   )
+
+  const hidingUnmatched = unmatchedTabs.includes(rowsTab) && filter.unmatched === 'exclude'
+  // The Not in library choice counts only on the tabs that offer it.
+  const filtered = !isDefaultFilter(
+    unmatchedTabs.includes(rowsTab) ? filter : { ...filter, unmatched: defaultFilter.unmatched },
+  )
+  const emptyText = filtered
+    ? 'No releases match the filters.'
+    : hidingUnmatched
+      ? 'Nothing here yet. Releases that match nothing in the library are hidden: set Not in library to Show to see them.'
+      : 'Nothing here yet.'
 
   // The queue counts entries as it shows them: each group of releases once.
   const count = (t: (typeof tabs)[number]) =>
@@ -631,64 +662,75 @@ export default function App() {
           <Logs />
         ) : tab === 'settings' ? (
           <Settings onDirtyChange={onDirtyChange} onSaved={load} />
-        ) : !rows ? (
-          <p className="empty">Loading…</p>
-        ) : rows.length === 0 ? (
-          <p className={stale ? 'empty stale' : 'empty'}>Nothing here yet.</p>
         ) : (
           <>
-            <table className={stale ? 'stale' : undefined} aria-busy={stale || undefined} {...(stale && inert)}>
-              <thead>
-                <tr>
-                  <th>Media</th>
-                  <th>Release</th>
-                  <th>Quality</th>
-                  <th>{currentLabel}</th>
-                  <th>When</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              {rowsTab === 'queue' ? (
-                groupRows(rows).map((g, i, all) =>
-                  g.color ? (
-                    <Fragment key={g.key}>
-                      {i > 0 && !all[i - 1].color && <Spacer />}
-                      <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
-                        <GroupHead g={g} />
-                        {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) =>
-                          row(c, j < g.picks, j < g.picks ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
-                        )}
-                        {g.rows.length > g.picks && (
-                          <GroupToggle
-                            open={expanded.has(g.key) && !collapsing.has(g.key)}
-                            hidden={g.rows.length - g.picks}
-                            onToggle={() => toggleGroup(g.key)}
-                          />
-                        )}
-                      </tbody>
-                      {i < all.length - 1 && <Spacer />}
-                    </Fragment>
+            <Filters
+              value={filter}
+              onChange={setFilter}
+              instances={status?.instances?.map((i) => i.name) ?? []}
+              statuses={current.statuses ?? allStatuses}
+              unmatched={unmatchedTabs.includes(tab)}
+            />
+            {!rows ? (
+              <p className="empty">Loading…</p>
+            ) : rows.length === 0 ? (
+              <p className={stale ? 'empty stale' : 'empty'}>{emptyText}</p>
+            ) : (
+              <>
+                <table className={stale ? 'stale' : undefined} aria-busy={stale || undefined} {...(stale && inert)}>
+                  <thead>
+                    <tr>
+                      <th>Media</th>
+                      <th>Release</th>
+                      <th>Quality</th>
+                      <th>{currentLabel}</th>
+                      <th>When</th>
+                      <th>Status</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  {rowsTab === 'queue' ? (
+                    groupRows(rows).map((g, i, all) =>
+                      g.color ? (
+                        <Fragment key={g.key}>
+                          {i > 0 && !all[i - 1].color && <Spacer />}
+                          <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
+                            <GroupHead g={g} />
+                            {(expanded.has(g.key) ? g.rows : g.rows.slice(0, g.picks)).map((c, j) =>
+                              row(c, j < g.picks, j < g.picks ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
+                            )}
+                            {g.rows.length > g.picks && (
+                              <GroupToggle
+                                open={expanded.has(g.key) && !collapsing.has(g.key)}
+                                hidden={g.rows.length - g.picks}
+                                onToggle={() => toggleGroup(g.key)}
+                              />
+                            )}
+                          </tbody>
+                          {i < all.length - 1 && <Spacer />}
+                        </Fragment>
+                      ) : (
+                        <tbody key={g.key}>{row(g.rows[0])}</tbody>
+                      ),
+                    )
                   ) : (
-                    <tbody key={g.key}>{row(g.rows[0])}</tbody>
-                  ),
-                )
-              ) : (
-                <tbody>{rows.map((c) => row(c))}</tbody>
-              )}
-            </table>
-            {data && (
-              <Pager
-                page={page}
-                size={pageSize}
-                total={data.total}
-                unit={rowsTab === 'queue' ? 'entries' : 'releases'}
-                onPage={(p) => {
-                  setPage(p)
-                  window.scrollTo(0, 0)
-                }}
-                onSize={setPageSize}
-              />
+                    <tbody>{rows.map((c) => row(c))}</tbody>
+                  )}
+                </table>
+                {data && (
+                  <Pager
+                    page={page}
+                    size={pageSize}
+                    total={data.total}
+                    unit={rowsTab === 'queue' ? 'entries' : 'releases'}
+                    onPage={(p) => {
+                      setPage(p)
+                      window.scrollTo(0, 0)
+                    }}
+                    onSize={setPageSize}
+                  />
+                )}
+              </>
             )}
           </>
         )}
