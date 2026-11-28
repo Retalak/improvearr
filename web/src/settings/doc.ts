@@ -68,7 +68,7 @@ export function secretFile(doc: unknown, path: Path): string {
   const v = getIn(doc as Obj, [...path.slice(0, -1), `${String(last)}_file`])
   return typeof v === 'string' ? v.trim() : ''
 }
-export const hasSecretFile = (doc: unknown, path: Path) => secretFile(doc, path) !== ''
+const hasSecretFile = (doc: unknown, path: Path) => secretFile(doc, path) !== ''
 
 // Go duration syntax ("90m", "1h30m", "0").
 const durationRe = /^(0|(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|ms|s|m|h))+)$/
