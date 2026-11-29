@@ -10,12 +10,12 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 
 **In addition to native functionality of Sonarr and Radarr, improvearr can:**
 - Schedule upgrades for certain time windows.
-- Delay and pool potential upgrades, selecting the best one after the configured delay.
-- Dynamically scale the delay based on the existing quality (configure smaller or larger delay for lower quality releases).
+- Delay and pool potential upgrades, selecting the top pick after the configured delay.
+- Dynamically scale the delay based on the existing quality (configure smaller or larger delays for lower quality releases).
 - Wait to import until the content is not being watched (via Tracearr).
 - Limit the amount of times an episode/movie can be upgraded.
 - Bypass configured delays based on quality/CF score.
-- After a configured delay, give up on failed downloads (stalled with no peers, not registered, etc.).
+- After a configured delay, give up on failed downloads (stalled with no peers, not registered, etc.) and try the next top pick.
 - And much more!
 
 > [!NOTE]
