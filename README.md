@@ -16,7 +16,7 @@ improvearr watches new releases from **Prowlarr** and **autobrr**. For each one,
 - Limit the amount of times an episode/movie can be upgraded.
 - Bypass configured delays based on quality/CF score.
 - After a configured delay, give up on failed downloads (stalled with no peers, not registered, etc.) and try the next top pick.
-- And much more!
+- And much [more](https://github.com/Retalak/improvearr/wiki/Rules)!
 
 > [!NOTE]
 > **AI-generated code.** improvearr was written with an AI coding assistant. It has tests, but it may still have bugs or behave in ways you don't expect. improvearr can download, import and replace files in your library, so start with `dry_run: true`, keep backups, and review what it does before relying on it.
