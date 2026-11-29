@@ -46,6 +46,8 @@ func TestEvaluateUpgrade(t *testing.T) {
 		{"same group, no score gain", file(5, "WEBDL-720p", 20, 1), rel(14, "WEBRip-720p", 25, 1), 0, false},
 		{"same group, score gain", file(5, "WEBDL-720p", 20, 1), rel(14, "WEBRip-720p", 30, 1), 0, true},
 		{"extra min gain blocks", file(5, "WEBDL-720p", 20, 1), rel(14, "WEBRip-720p", 30, 1), 50, false},
+		{"extra min gain adds to profile increment", file(5, "WEBDL-720p", 20, 1), rel(14, "WEBRip-720p", 32, 1), 5, false},
+		{"gain meets increment plus extra", file(5, "WEBDL-720p", 20, 1), rel(14, "WEBRip-720p", 35, 1), 5, true},
 		{"repack", file(5, "WEBDL-720p", 0, 1), rel(5, "WEBDL-720p", 0, 2), 0, true},
 		{"not allowed quality", file(1, "SDTV", 0, 1), rel(19, "Bluray-2160p", 0, 1), 0, false},
 		{"cutoff met", file(3, "WEBDL-1080p", 100, 1), rel(3, "WEBDL-1080p", 500, 1), 0, false},
