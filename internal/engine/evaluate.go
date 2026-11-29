@@ -10,7 +10,8 @@ import (
 
 // EvalOptions tune EvaluateUpgrade.
 type EvalOptions struct {
-	// MinFormatScoreGain is improvearr's extra minimum custom format score gain.
+	// MinFormatScoreGain is improvearr's extra custom format score gain, required
+	// on top of the profile's minUpgradeFormatScore.
 	MinFormatScoreGain int
 	// IgnoreUpgradeAllowed evaluates the profile as if upgrades were allowed. Used in
 	// import mode, where "Upgrades Allowed" is turned off so the *arr never upgrades by itself.
@@ -75,7 +76,8 @@ type Verdict struct {
 
 // EvaluateUpgrade mirrors the Sonarr/Radarr upgrade rules (quality ranking,
 // cutoff, revisions, custom format scores) and adds improvearr's extra
-// minFormatScoreGain. It is a pure function so it can be unit tested.
+// minFormatScoreGain on top of the profile's minUpgradeFormatScore. It is a
+// pure function so it can be unit tested.
 func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.ParsedRelease, opts EvalOptions) Verdict {
 	no := func(f string, a ...any) Verdict { return Verdict{Reason: fmt.Sprintf(f, a...)} }
 
@@ -157,7 +159,7 @@ func EvaluateUpgrade(p *arr.QualityProfile, current *arr.MediaFile, rel *arr.Par
 		}
 	}
 
-	minGain := max(p.MinUpgradeFormatScore, 1, opts.MinFormatScoreGain)
+	minGain := max(p.MinUpgradeFormatScore, 1) + max(opts.MinFormatScoreGain, 0)
 	gain := rel.CustomFormatScore - current.CustomFormatScore
 	if gain >= minGain {
 		return Verdict{Upgrade: true, RepackNotPreferred: notPreferred, Reason: fmt.Sprintf("custom format score %d → %d (+%d)",
