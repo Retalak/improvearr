@@ -287,6 +287,7 @@ To build the Docker image yourself instead, use `make docker`, or replace `image
 - [ ] **Indexer flags** (freeleech, internal, …) aren't passed through yet, so custom formats that rely on them don't match on import.
 - [ ] **Sonarr/Radarr's Activity → Queue** doesn't show improvearr's downloads, because the *arrs don't track them. Use improvearr's *Active* tab instead. Upgraded shows the import.
 - [ ] More download clients (Transmission, Deluge, NZBGet), and notifications in the UI.
+- [ ] Add Tautulli support for watch checks.
 - [ ] A "release age" rule (minimum time since publish, as well as the delay from first seen).
 
 ## License
