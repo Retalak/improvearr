@@ -174,8 +174,13 @@ function GroupHead({ g, shown }: { g: Group; shown: number }) {
   const timed = g.rows.filter((c) => !c.skipDelay)
   const timer = timed.length ? timed : g.rows
   const start = Math.min(...timer.map((c) => new Date(c.firstSeen).getTime()))
-  const due = timer[0].holdUntil
-  const factor = factorHint(timer[0])
+  // The engine takes up the group once its earliest hold ends (store.DueGroups), and a
+  // release joining the group takes that earliest hold too (store.GroupHoldUntil).
+  // Holds can differ within a group (a wait on another release extends just that one),
+  // so count down to the earliest, not to the best release's.
+  const lead = timer.reduce((a, b) => (new Date(b.holdUntil).getTime() < new Date(a.holdUntil).getTime() ? b : a))
+  const due = lead.holdUntil
+  const factor = factorHint(lead)
   const end = new Date(due).getTime()
   const elapsed = end > start ? Math.min(1, Math.max(0, (Date.now() - start) / (end - start))) : 1
   return (
