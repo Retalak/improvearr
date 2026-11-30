@@ -4,6 +4,10 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A queue group's countdown now shows its earliest hold, which is when the engine takes the group up, rather than the best release's hold, which can be later once a wait on another release has extended it.
+
 ## [0.1.0] - 2026-11-28
 
 The first release. improvearr is beta software: start with `dry_run: true` and keep backups.
