@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Checkout is the only thing that uses GITHUB_TOKEN. The Actions cache
+# (setup-node, and the Docker job's type=gha layers) authenticates with the
+# runner's own ACTIONS_RUNTIME_TOKEN, which this block does not affect.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
