@@ -2,14 +2,14 @@
 # cross-compiled for the target (amd64, arm64, arm/v7), so multi-platform
 # builds don't run Node or the Go compiler under emulation. Base images are
 # pinned by digest; Dependabot keeps them up to date.
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS ui
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 ARG TARGETOS TARGETARCH TARGETVARIANT
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src
@@ -27,12 +27,12 @@ RUN GOARM=${TARGETVARIANT#v} go build -trimpath -ldflags "-s -w -X main.version=
 # The image's user and its /config folder are made on the build platform too,
 # so no step runs under emulation. The base image already has the CA
 # certificates, and the time zone data is built into the binary.
-FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS rootfs
+FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS rootfs
 RUN addgroup -g 1000 improvearr \
  && adduser -D -H -u 1000 -G improvearr -h /config improvearr \
  && mkdir /config
 
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 LABEL org.opencontainers.image.title="improvearr" \
       org.opencontainers.image.description="Selective upgrades for Sonarr and Radarr" \
       org.opencontainers.image.source="https://github.com/Retalak/improvearr" \
