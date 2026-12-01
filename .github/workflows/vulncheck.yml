@@ -24,9 +24,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # The newest patch of the Go version the Docker image is built with
-          # (golang:1.26-alpine), so standard library findings match what
+          # (golang:1.27-alpine), so standard library findings match what
           # ships. Keep it in step with the Dockerfile.
-          go-version: "1.26.x"
+          go-version: "1.27.x"
           check-latest: true
       # Reports only vulnerabilities in code improvearr calls. The UI isn't
       # needed: internal/web embeds an empty dist/ when it isn't built.
