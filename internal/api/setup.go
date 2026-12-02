@@ -79,7 +79,7 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 			s.setupPage(w, srv, next, capitalize(err.Error())+".", false)
 			return
 		}
-		s.log.Info("UI login set up", "remote", r.RemoteAddr)
+		s.log.Info("UI login set up", "remote", s.clientAddrs(r))
 		s.act.Printf(activity.Info, "web UI login set up")
 		if err := s.startSession(w, r); err != nil {
 			s.log.Error("starting a UI session", "err", err)
@@ -102,7 +102,7 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logNoLogin(r *http.Request) {
-	s.log.Warn("UI login turned off: anyone who can reach improvearr can use it", "remote", r.RemoteAddr)
+	s.log.Warn("UI login turned off: anyone who can reach improvearr can use it", "remote", s.clientAddrs(r))
 	s.act.Printf(activity.Info, "warning: web UI login turned off; anyone who can reach improvearr can use it")
 }
 
@@ -140,7 +140,7 @@ func (s *Server) readLoginRequest(w http.ResponseWriter, r *http.Request) (*logi
 			writeErr(w, http.StatusTooManyRequests, errors.New(tooManyMessage(wait)))
 			return nil, false
 		case !ok:
-			s.log.Warn("login change refused: wrong current username or password", "remote", r.RemoteAddr)
+			s.log.Warn("login change refused: wrong current username or password", "remote", s.clientAddrs(r))
 			writeErr(w, http.StatusForbidden, errors.New("The current username or password is wrong."))
 			return nil, false
 		}
@@ -173,7 +173,7 @@ func (s *Server) putLogin(w http.ResponseWriter, r *http.Request) {
 	if was != auth.Enabled {
 		what = "set up"
 	}
-	s.log.Info("UI login "+what+" from the web UI", "remote", r.RemoteAddr)
+	s.log.Info("UI login "+what+" from the web UI", "remote", s.clientAddrs(r))
 	s.act.Printf(activity.Info, "web UI login %s; other browsers are signed out", what)
 	if err := s.startSession(w, r); err != nil {
 		s.log.Error("starting a UI session", "err", err)
