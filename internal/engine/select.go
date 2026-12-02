@@ -128,10 +128,14 @@ func (e *Engine) grabPerItem(ctx context.Context, inst *Instance, held []store.C
 				break
 			}
 		}
-		if dry {
-			return "dry run: would wait for " + title + ", in flight with some of its episodes"
+		what := "some of its episodes"
+		if inst.Client.Kind == arr.Radarr {
+			what = "this movie"
 		}
-		return "waiting: " + title + " is in flight with some of its episodes"
+		if dry {
+			return "dry run: would wait for " + title + ", in flight with " + what
+		}
+		return "waiting: " + title + " is in flight with " + what
 	}
 
 	now := e.now()
