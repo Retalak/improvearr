@@ -198,6 +198,10 @@ type evaluation struct {
 	// noFile are the item IDs with no file and nothing in the *arr's queue:
 	// importing the release would fill them.
 	noFile []int
+	// capped are the item IDs at max_upgrades the release would otherwise
+	// upgrade, kept for a pack under packs_bypass_max_upgrades: imported along
+	// with upgrades, but not counted toward need.
+	capped []int
 	// pack: the release is a season pack in import mode, whose episodes are
 	// imported one by one. Any other release is imported whole or not at all.
 	pack bool
@@ -278,6 +282,9 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 	// the release beats every file it is judged against there.
 	compared, missing := 0, 0
 	var reasons, failures, current []string
+	// A pack's episodes at max_upgrades may still be imported with it
+	// (packs_bypass_max_upgrades); they just don't help it qualify.
+	bypassLimit := parsed.Pack && inst.importMode() && inst.Config.Rules.PacksBypassMaxUpgrades
 	for _, item := range parsed.Items {
 		fs := files[item.ID]
 		if len(fs) == 0 {
@@ -287,6 +294,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 		}
 		compared++
 		upgrade, repack, quals := true, true, []int(nil)
+		limit := "" // why max_upgrades blocks it, when bypassLimit lets it through
 		var itemReasons []string
 		for _, jf := range fs {
 			current = append(current, fmt.Sprintf("%s%s (%d)", jf.what, jf.f.Quality.Quality.Name, jf.f.CustomFormatScore))
@@ -308,6 +316,8 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 				reason = jf.what + v.Reason
 			} else if reason, err = e.limitReached(ctx, inst, item.ID, v); err != nil {
 				return nil, err
+			} else if reason != "" && bypassLimit {
+				limit, reason = reason, ""
 			}
 			if reason != "" {
 				upgrade = false
@@ -319,6 +329,11 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 			quals = append(quals, jf.f.Quality.Quality.ID)
 		}
 		if !upgrade {
+			continue
+		}
+		if limit != "" {
+			failures = append(failures, prefixItem(c.Kind, parsed.Items, item, limit))
+			ev.capped = append(ev.capped, item.ID)
 			continue
 		}
 		reasons = append(reasons, itemReasons...)
@@ -351,7 +366,7 @@ func (e *Engine) evaluate(ctx context.Context, inst *Instance, title string) (*e
 				upgraded, compared, inst.Config.Rules.PackMinUpgradePercent, failures[0])
 		}
 		// Only the episodes it would replace are of interest once it qualifies.
-		ev.upgrades, ev.repacks, ev.fileQualities = nil, nil, nil
+		ev.upgrades, ev.capped, ev.repacks, ev.fileQualities = nil, nil, nil, nil
 		return ev, nil
 	}
 	ev.ok = true

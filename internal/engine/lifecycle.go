@@ -263,11 +263,15 @@ func (e *Engine) startImport(ctx context.Context, inst *Instance, c *store.Candi
 				plan.Skipped, ok = append(plan.Skipped, name+": "+noteRepacks(v.RepackNotPreferred, v.Reason)), false
 				break
 			}
-			if reason, err := e.limitReached(ctx, inst, id, v); err != nil {
-				return err
-			} else if reason != "" {
-				plan.Skipped, ok = append(plan.Skipped, name+": "+reason), false
-				break
+			// A pack grabbed for its other episodes may also upgrade those at the
+			// limit (packs_bypass_max_upgrades).
+			if !(parsed.Pack && inst.Config.Rules.PacksBypassMaxUpgrades) {
+				if reason, err := e.limitReached(ctx, inst, id, v); err != nil {
+					return err
+				} else if reason != "" {
+					plan.Skipped, ok = append(plan.Skipped, name+": "+reason), false
+					break
+				}
 			}
 			if v.Repack {
 				repacks[id] = true

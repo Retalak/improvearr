@@ -52,6 +52,13 @@ const groups: { title: string; description?: string; rules: Rule[] }[] = [
         help: 'Let propers/repacks of the existing file’s quality through even once max upgrades is reached, and don’t count them toward it.',
       },
       {
+        path: ['packs_bypass_max_upgrades'],
+        label: 'Season packs bypass max upgrades',
+        kind: 'bool',
+        def: false,
+        help: 'When a season pack is downloaded for episodes still under max upgrades, also import its files for episodes that reached it, as long as each is an upgrade. Those episodes don’t help the pack qualify. Import mode only.',
+      },
+      {
         path: ['min_format_score_gain'],
         label: 'Min custom format score gain',
         kind: 'int',
