@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -310,6 +311,70 @@ func TestPackEpisodeAtUpgradeLimit(t *testing.T) {
 	c := h.submit(t, pack1080)
 	if c.Status != store.StatusHeld || !strings.Contains(c.Reason, "not an upgrade for 1 of 4 episodes (S02E01: upgrade limit reached (1/1))") {
 		t.Fatalf("got %s (%s)", c.Status, c.Reason)
+	}
+}
+
+// capEpisode records an earlier upgrade of episode id, putting it at max_upgrades: 1.
+func capEpisode(t *testing.T, h *packHarness, id int) {
+	t.Helper()
+	ctx := context.Background()
+	earlier := &store.Candidate{Instance: "sonarr", GroupKey: fmt.Sprintf("sonarr:%d", id), Source: "test",
+		Title: "Show.S02E01.720p", Protocol: "torrent", Status: store.StatusImported, FirstSeen: *h.now, HoldUntil: *h.now}
+	if err := h.e.store.Insert(ctx, earlier); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.store.RecordUpgrade(ctx, "sonarr", []int{id}, nil, earlier.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With packs_bypass_max_upgrades, a pack grabbed for the other episodes also
+// replaces the file of an episode at max_upgrades; without it, that file is skipped.
+func TestPacksBypassMaxUpgrades(t *testing.T) {
+	for _, bypass := range []bool{false, true} {
+		t.Run(fmt.Sprint(bypass), func(t *testing.T) {
+			ctx := context.Background()
+			h := setupPack(t, "import", config.Rules{MaxUpgrades: 1, PacksBypassMaxUpgrades: bypass},
+				"WEBDL-720p", "WEBDL-720p", "WEBDL-720p", "WEBDL-720p")
+			capEpisode(t, h, 21)
+			c := h.submit(t, pack1080)
+			if c.Status != store.StatusHeld || !strings.Contains(c.Reason, "S02E01: upgrade limit reached (1/1)") {
+				t.Fatalf("the capped episode still doesn't count toward the pack: got %s (%s)", c.Status, c.Reason)
+			}
+			h.e.Tick(ctx)
+			h.client.finishAll()
+			h.e.Tick(ctx)
+			got := h.get(t, c.ID)
+			if got.Status != store.StatusImported {
+				t.Fatalf("expected imported, got %s (%s)", got.Status, got.Reason)
+			}
+			var imported []int
+			for _, f := range h.sonarr.imports[0] {
+				imported = append(imported, f.EpisodeIDs...)
+			}
+			if slices.Contains(imported, 21) != bypass {
+				t.Fatalf("episode 21 imported = %v, want %v (imported %v)", !bypass, bypass, imported)
+			}
+			want := map[int]int{21: 1, 22: 1, 23: 1, 24: 1}
+			if bypass {
+				want[21] = 2
+			}
+			for ep, n := range want {
+				if got, _ := h.e.store.UpgradeCount(ctx, "sonarr", ep, false); got != n {
+					t.Errorf("episode %d: %d upgrades recorded, want %d", ep, got, n)
+				}
+			}
+		})
+	}
+}
+
+// Capped episodes don't help a pack qualify, bypass or not.
+func TestPacksBypassMaxUpgradesStillNeedsShare(t *testing.T) {
+	h := setupPack(t, "import", config.Rules{MaxUpgrades: 1, PacksBypassMaxUpgrades: true},
+		"WEBDL-720p", "WEBDL-720p", "WEBDL-1080p", "WEBDL-1080p")
+	capEpisode(t, h, 21)
+	if c := h.submit(t, pack1080); c.Status != store.StatusRejected || !strings.Contains(c.Reason, "only 1 of 4") {
+		t.Fatalf("1 of 4 is below 50%%: got %s (%s)", c.Status, c.Reason)
 	}
 }
 

@@ -68,7 +68,9 @@ func choose(held []store.Candidate, evs map[int64]*evaluation, busy map[int]bool
 			}
 		}
 		upgraded := len(owned)
-		for _, id := range ev.noFile {
+		// Episodes it fills or (packs_bypass_max_upgrades) upgrades past the
+		// limit come along, but don't count toward its share.
+		for _, id := range slices.Concat(ev.noFile, ev.capped) {
 			switch {
 			case busy[id]:
 				blocked = true
