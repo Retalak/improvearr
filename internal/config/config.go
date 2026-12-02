@@ -153,6 +153,11 @@ type Rules struct {
 	// through even when max_upgrades has been reached, and leaves propers/repacks
 	// out of the count.
 	RepacksBypassMaxUpgrades bool `yaml:"repacks_bypass_max_upgrades" json:"repacks_bypass_max_upgrades"`
+	// PacksBypassMaxUpgrades lets a season pack, grabbed for the episodes still
+	// under max_upgrades, also replace the files of episodes that reached it
+	// (import mode only; each file must still be an upgrade). Those episodes
+	// don't count toward the pack qualifying, and the import is still counted.
+	PacksBypassMaxUpgrades bool `yaml:"packs_bypass_max_upgrades" json:"packs_bypass_max_upgrades"`
 	// RepacksSkipDelay grabs a proper/repack of the existing file's quality
 	// without waiting for Delay. The schedule and playback gates still apply.
 	RepacksSkipDelay bool `yaml:"repacks_skip_delay" json:"repacks_skip_delay"`

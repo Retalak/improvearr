@@ -4,6 +4,10 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `packs_bypass_max_upgrades` rule (default off): when a season pack is downloaded for episodes still under `max_upgrades`, its files for episodes that reached the limit are imported too, as long as each is an upgrade. Those episodes still don't count toward `pack_min_upgrade_percent`, so a pack is never grabbed for them alone. Import mode only.
+
 ## [0.1.1] - 2026-12-02
 
 ### Changed
