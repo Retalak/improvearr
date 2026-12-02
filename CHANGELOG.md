@@ -4,6 +4,13 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Changed
+
+- `min_format_score_gain` is now required **on top of** the quality profile's minimum upgrade format score, as the docs and Settings help already said. Before, improvearr took the larger of the two, so the setting did nothing unless it was higher than the profile's increment. If you set it to match or stay under your profile's increment, upgrades now need a bigger score gain than before: lower `min_format_score_gain` (or set it to 0) to keep the old behaviour. Negative values count as 0.
+- The Docker image is built on Alpine 3.24 with Go 1.27, and the release binaries with the latest Go 1.27.
+
 ### Fixed
 
 - A queue group's countdown now shows its earliest hold, which is when the engine takes the group up, rather than the best release's hold, which can be later once a wait on another release has extended it.
@@ -28,5 +35,6 @@ The first release. improvearr is beta software: start with `dry_run: true` and k
 - `improvearr --version` (and `improvearr version`).
 - Versioned database schema: later releases upgrade the database at start-up and save a copy of the old one first (`improvearr.db.v<N>.bak`).
 
-[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Retalak/improvearr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Retalak/improvearr/releases/tag/v0.1.0
