@@ -83,10 +83,30 @@ function relative(s: string) {
 // Hover text for a hold timer the delay_factor rule scaled, e.g. "Delay factor: 0.5".
 const factorHint = (c: Candidate) => (c.delayFactor ? `Delay factor: ${c.delayFactor}` : undefined)
 
-function when(c: Candidate) {
+// When a hold's delay started: its group's timer starts with the first release
+// that didn't skip the delay (see GroupHead), a lone release's with itself.
+const delayStart = (rows: Candidate[]) => {
+  const timed = rows.filter((c) => !c.skipDelay)
+  return Math.min(...(timed.length ? timed : rows).map((c) => new Date(c.firstSeen).getTime()))
+}
+
+// A hold's countdown; hover, tap or focus shows when its delay started.
+function HoldTime({ due, start, factor }: { due: string; start: number; factor?: string }) {
+  const tip = [`Delay started: ${new Date(start).toLocaleString()}`, factor].filter(Boolean).join('\n')
+  return (
+    <Tooltip className="when-tip" tip={<span className="service-tip">{tip}</span>}>
+      {relative(due)}
+    </Tooltip>
+  )
+}
+
+// start: the delay start of the release's group, when it's drawn in one.
+function when(c: Candidate, start?: number) {
   switch (c.status) {
     case 'held':
-      return <span title={factorHint(c)}>{relative(c.holdUntil)}</span>
+      // A proper/repack that skips the delay has no delay of its own to have started.
+      if (c.skipDelay) return <span title={factorHint(c)}>{relative(c.holdUntil)}</span>
+      return <HoldTime due={c.holdUntil} start={start ?? delayStart([c])} factor={factorHint(c)} />
     case 'downloading':
       return (
         <div className="progress" title={`${Math.round(c.progress * 100)}%`}>
@@ -173,7 +193,7 @@ function GroupHead({ g, shown }: { g: Group; shown: number }) {
   // Propers/repacks that skip the delay are due at once and don't set the shared timer.
   const timed = g.rows.filter((c) => !c.skipDelay)
   const timer = timed.length ? timed : g.rows
-  const start = Math.min(...timer.map((c) => new Date(c.firstSeen).getTime()))
+  const start = delayStart(g.rows)
   // The engine takes up the group once its earliest hold ends (store.DueGroups), and a
   // release joining the group takes that earliest hold too (store.GroupHoldUntil).
   // Holds can differ within a group (a wait on another release extends just that one),
@@ -199,8 +219,8 @@ function GroupHead({ g, shown }: { g: Group; shown: number }) {
               {shown < g.rows.length ? `${shown} of ${g.rows.length}` : g.rows.length} releases
             </span>
           </span>
-          <span className="group-due" title={factor}>
-            {relative(due)}
+          <span className="group-due">
+            {passthrough ? <span title={factor}>{relative(due)}</span> : <HoldTime due={due} start={start} factor={factor} />}
           </span>
         </div>
         {!passthrough && (
@@ -507,7 +527,8 @@ export default function App() {
   // On the Upgraded tab the release has already replaced what was there, so the old file is "Previous".
   const currentLabel = rowsTab === 'done' ? 'Previous' : 'Current'
 
-  const row = (c: Candidate, pick = false, extra?: string) => (
+  // start: the delay start of the group the release is drawn in.
+  const row = (c: Candidate, pick = false, extra?: string, start?: number) => (
     <tr key={c.id} className={extra ? `cand ${extra}` : 'cand'}>
       <td className="media" data-label="Media">
         <strong>{c.mediaTitle || '—'}</strong> {c.itemLabel}
@@ -526,7 +547,7 @@ export default function App() {
       <td className="current" data-label={currentLabel}>
         <Current label={c.current} />
       </td>
-      <td className="when" data-label="When">{when(c)}</td>
+      <td className="when" data-label="When">{when(c, start)}</td>
       <td className="st" data-label="Status">
         <span className={`status ${c.status}`}>{c.status}</span>
         {pick && (
@@ -706,13 +727,14 @@ export default function App() {
                       const shown = g.rows.filter((c) => !c.filteredOut)
                       const head = Math.max(1, shown.filter((c) => g.picks.has(c.id)).length)
                       const open = expanded.has(g.key)
+                      const start = delayStart(g.rows)
                       return (
                         <Fragment key={g.key}>
                           {i > 0 && !all[i - 1].color && <Spacer />}
                           <tbody className="group" style={{ '--group': g.color } as CSSProperties}>
                             <GroupHead g={g} shown={shown.length} />
                             {(open ? shown : shown.slice(0, head)).map((c, j) =>
-                              row(c, g.picks.has(c.id), j < head ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra'),
+                              row(c, g.picks.has(c.id), j < head ? undefined : collapsing.has(g.key) ? 'extra leaving' : 'extra', start),
                             )}
                             {shown.length > head && (
                               <GroupToggle
