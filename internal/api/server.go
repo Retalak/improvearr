@@ -135,7 +135,7 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 		// Each refused host is logged once (up to 100), so a misconfigured
 		// client doesn't flood the log.
 		if _, seen := s.refusedHosts.LoadOrStore(r.Host, true); !seen && s.refusedCount.Add(1) <= 100 {
-			s.log.Warn("request refused: host name not in server.allowed_hosts", "host", r.Host, "remote", r.RemoteAddr)
+			s.log.Warn("request refused: host name not in server.allowed_hosts", "host", r.Host, "remote", s.clientAddrs(r))
 		}
 		http.Error(w, fmt.Sprintf("improvearr isn't set up to be reached as %q: add it to server.allowed_hosts in config.yml", r.Host),
 			http.StatusMisdirectedRequest)

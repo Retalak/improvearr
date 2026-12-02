@@ -383,6 +383,7 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
   const listen = b(['server', 'listen'])
   const base = b(['server', 'url_base'])
   const hosts = b(['server', 'allowed_hosts'])
+  const proxies = b(['server', 'trusted_proxies'])
   return (
     <>
       <Login />
@@ -419,6 +420,24 @@ function Security({ doc, update, errors, snap }: TabProps & { snap: SettingsSnap
             value={Array.isArray(hosts.value) ? (hosts.value as string[]) : []}
             placeholder={`Any name (e.g. ${location.hostname || 'improvearr.example.com'})`}
             onChange={(v) => hosts.set(v.length ? v.map(String) : undefined)}
+          />
+        </Field>
+        <Field
+          label="Trusted proxies"
+          error={proxies.error}
+          help={
+            <>
+              Addresses or ranges of your reverse proxies, such as 172.18.0.5 or 172.16.0.0/12 for a Docker network. Requests from them
+              are taken to come from the client named in X-Forwarded-For (or X-Real-IP), so failed sign-ins are limited and logged per
+              client instead of per proxy. List only your proxies: anyone on a listed address can claim to be any client. Empty trusts
+              none.
+            </>
+          }
+        >
+          <TagsInput
+            value={Array.isArray(proxies.value) ? (proxies.value as string[]) : []}
+            placeholder="None"
+            onChange={(v) => proxies.set(v.length ? v.map(String) : undefined)}
           />
         </Field>
       </Section>
