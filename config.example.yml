@@ -108,6 +108,11 @@ rules:
   # and don't count them toward it. Default false.
   repacks_bypass_max_upgrades: false
 
+  # When a season pack is downloaded for episodes still under max_upgrades, also import its files
+  # for episodes that reached it, as long as each is an upgrade. Those episodes don't help the pack
+  # qualify (see pack_min_upgrade_percent). Import mode only. Default false.
+  packs_bypass_max_upgrades: false
+
   # Hold a qualifying upgrade this long, starting from the first qualifying release for that item.
   # Better releases that arrive during the hold replace it; the best one is downloaded.
   delay: 3h
