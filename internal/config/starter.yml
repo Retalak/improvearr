@@ -1,0 +1,71 @@
+# improvearr configuration, written on first start because none was found.
+# Every value below is the built-in default, except dry_run, which starts on.
+# Add Sonarr/Radarr, download clients, Prowlarr and Tracearr in the web UI's
+# Settings page, or by hand: config.example.yml in the repository explains
+# every setting (https://github.com/Retalak/improvearr/blob/main/config.example.yml).
+# Changes are picked up while improvearr runs (or on SIGHUP), except database
+# and server.listen, which need a restart.
+
+server:
+  listen: ":7979"
+  # api_key: ""     # unset = generated and saved in the database on first start
+
+# Dry run: evaluate and hold releases as usual, but never download, push or
+# import anything. Turn it off once improvearr does what you expect.
+dry_run: true
+
+database: improvearr.db
+tick_interval: 30s            # how often holds, downloads and imports are checked
+
+activity_log:
+  file: improvearr.log
+  retain_days: 14             # rotated files to keep (0 = keep all)
+
+# download_clients:
+#   - name: qbittorrent
+#     type: qbittorrent       # qbittorrent | sabnzbd
+#     url: http://qbittorrent:8080
+#     username: admin
+#     password: "<password>"
+#     category: improvearr    # must NOT be a category Sonarr/Radarr watch
+
+# sonarr:
+#   - name: sonarr
+#     url: http://sonarr:8989
+#     api_key: "<sonarr api key>"
+
+# radarr:
+#   - name: radarr
+#     url: http://radarr:7878
+#     api_key: "<radarr api key>"
+
+# prowlarr:
+#   url: http://prowlarr:9696
+#   api_key: "<prowlarr api key>"
+
+# tracearr:
+#   url: http://tracearr:3000
+#   api_key: "trr_pub_..."
+
+# Global rules. Every field can be overridden per instance under `rules:`.
+rules:
+  max_upgrades: 0             # upgrades per episode/movie (0 = unlimited)
+  repacks_bypass_max_upgrades: false
+  packs_bypass_max_upgrades: false
+  delay: 0s                   # hold a qualifying upgrade this long for a better one
+  delay_factor: 1             # scale the delay by the current file's quality (1 = off)
+  repacks_skip_delay: false
+  fallback_delay: 15m
+  max_hold: 0s                # give up on releases blocked by the schedule (0 = never)
+  min_format_score_gain: 0
+  pack_min_upgrade_percent: 50
+  schedule:
+    gate: import              # import | download | both; no windows = any time
+  playback:
+    enabled: false            # needs Tracearr
+    scope: item               # item | series | any
+  download_timeout: 24h
+  torrent_timeout_action: delete_if_empty   # delete | delete_if_empty | none
+  remove_after_import: false
+  reject_action: keep         # keep | delete
+  missing: ignore             # ignore | passthrough

@@ -7,6 +7,7 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 ### Added
 
 - `server.trusted_proxies` setting (also in Settings → Security): requests from the listed reverse proxies are taken to come from the client in `X-Forwarded-For` (or `X-Real-IP`), so failed UI sign-ins are limited per client instead of all clients behind the proxy sharing one limit, and log lines show the client's address. Empty by default, which keeps the old behaviour of ignoring those headers.
+- When the config file doesn't exist, improvearr writes one with the default settings (and `dry_run: true`) instead of stopping, so a fresh install can be set up entirely from the Settings page. The log names the file it wrote. It is only written into an existing folder, so a mistyped `-config` path still fails with an error.
 - `packs_bypass_max_upgrades` rule (default off): when a season pack is downloaded for episodes still under `max_upgrades`, its files for episodes that reached the limit are imported too, as long as each is an upgrade. Those episodes still don't count toward `pack_min_upgrade_percent`, so a pack is never grabbed for them alone. Import mode only.
 
 ## [0.1.1] - 2026-12-02
