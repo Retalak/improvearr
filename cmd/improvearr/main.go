@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -81,8 +82,28 @@ func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	return permissionHint(err)
 }
 
-func runApp(cfgPath string, watch time.Duration, log *slog.Logger) error {
+// readOrCreateConfig reads the config file, first writing one with the
+// default settings if there is none, so a fresh install starts without
+// copying config.example.yml; the services are then added in Settings.
+func readOrCreateConfig(cfgPath string, log *slog.Logger) ([]byte, error) {
 	raw, err := os.ReadFile(cfgPath)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return raw, err
+	}
+	if err := config.WriteStarter(cfgPath, reload.ConfigFileMode); err != nil {
+		return nil, err
+	}
+	abs, absErr := filepath.Abs(cfgPath)
+	if absErr != nil {
+		abs = cfgPath
+	}
+	log.Warn("no config file found; wrote one with the default settings and dry run on. "+
+		"Add Sonarr/Radarr and your download clients in the UI's Settings page", "path", abs)
+	return os.ReadFile(cfgPath)
+}
+
+func runApp(cfgPath string, watch time.Duration, log *slog.Logger) error {
+	raw, err := readOrCreateConfig(cfgPath, log)
 	if err != nil {
 		return err
 	}
