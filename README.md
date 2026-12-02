@@ -51,7 +51,7 @@ Then follow the instructions in [setup](#setup). Make sure to start in [dry run]
 
 #### Docker Compose (recommended)
 
-1. Make folders, download base config, and give config folder to the user the container runs as (`1000` by default):
+1. Make folders, download base config, and give config folder to the user the container runs as (`1000` by default). Downloading the config is optional: without one, improvearr writes a `config.yml` with the default settings (dry run on) on first start, and you add your services in Settings.
    ```bash
    mkdir -p improvearr/config && cd improvearr
    ```
@@ -102,7 +102,7 @@ Each [release](https://github.com/Retalak/improvearr/releases) has an archive pe
    ```bash
    tar -xzf improvearr_0.1.0_linux_amd64.tar.gz
    ```
-2. Copy the example config and edit it:
+2. Copy the example config and edit it (or skip this: without a `config.yml`, a default one is written on first start and you add your services in Settings):
    ```bash
    cp config.example.yml config.yml
    ```
