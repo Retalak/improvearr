@@ -128,6 +128,9 @@ func Changes(old, cfg *config.Config) []string {
 	if !slices.Equal(old.Server.AllowedHosts, cfg.Server.AllowedHosts) {
 		add("server.allowed_hosts")
 	}
+	if !slices.Equal(old.Server.TrustedProxies, cfg.Server.TrustedProxies) {
+		add("server.trusted_proxies")
+	}
 	return out
 }
 

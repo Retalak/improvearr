@@ -16,6 +16,11 @@ server:
   # localhost always work. List every name in use, including the one autobrr and
   # your reverse proxy use (e.g. the container name). Empty = any name.
   # allowed_hosts: [improvearr.example.com, improvearr]
+  # Reverse proxies (IP addresses or CIDR ranges) whose X-Forwarded-For / X-Real-IP
+  # headers improvearr believes, so it sees the real client address: failed sign-ins
+  # are then limited, and logged, per client instead of per proxy. List only your
+  # proxies, e.g. the Docker network they share with improvearr. Empty = trust none.
+  # trusted_proxies: [172.16.0.0/12]
 
 # Dry run: evaluate and hold releases as usual, but never download, push or
 # import anything. Held releases stay held while it is on, and the UI shows what

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -166,28 +165,18 @@ func (s *Server) checkLogin(r *http.Request, user, pass string) (ok bool, wait t
 	if s.login.KnownWrong(user, pass) {
 		return false, 0 // the same wrong credentials again: not a new guess
 	}
-	client := clientAddr(r)
+	client := s.clientAddr(r)
 	if allowed, wait := s.limiter.Allow(client); !allowed {
-		s.log.Warn("UI login refused: too many failed attempts", "remote", r.RemoteAddr)
+		s.log.Warn("UI login refused: too many failed attempts", "remote", s.clientAddrs(r))
 		return false, max(wait, time.Second)
 	}
 	if !s.login.Check(user, pass) {
 		s.limiter.Fail(client)
-		s.log.Warn("UI login failed", "remote", r.RemoteAddr)
+		s.log.Warn("UI login failed", "remote", s.clientAddrs(r))
 		return false, 0
 	}
 	s.limiter.Succeed(client)
 	return true, 0
-}
-
-// clientAddr is the address r came from, without its port. Behind a reverse
-// proxy it is the proxy's: X-Forwarded-For is not used, as any client could
-// set it to dodge the limit.
-func clientAddr(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
 }
 
 func tooManyMessage(wait time.Duration) string {

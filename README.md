@@ -232,6 +232,7 @@ nginx (note: no trailing slash on `proxy_pass`, so the `/improvearr` prefix is k
 location /improvearr/ {
     proxy_pass http://improvearr:7979;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # see Real client addresses
     proxy_http_version 1.1;
     proxy_read_timeout 1h;   # keeps the live Logs stream open
 }
@@ -246,6 +247,17 @@ handle /improvearr* {
 ```
 
 Use `handle`, not `handle_path`, which would strip the prefix. If the proxy does its own authentication, that's fine: improvearr's login uses its own cookie, not the `Authorization` header. The webhook and compat endpoints always need improvearr's API key.
+
+### Real client addresses
+
+By default improvearr sees every request as coming from the proxy, so failed sign-ins from all clients count together (10 within 15 minutes locks out everyone for a while) and logs show the proxy's address. To fix that, list your proxy in `trusted_proxies` and have it send `X-Forwarded-For` (Caddy does by default; the nginx example above sets it):
+
+```yaml
+server:
+  trusted_proxies: [172.16.0.0/12]   # IP addresses or CIDR ranges; here, Docker's default bridge networks
+```
+
+improvearr then reads `X-Forwarded-For` from the right, skipping trusted proxies, and treats the first other address as the client; without that header it uses `X-Real-IP`. Headers from any other address are ignored. List only your proxies: anything on a listed address can claim to be any client. The setting takes effect without a restart.
 
 ## Push mode
 

@@ -150,6 +150,24 @@ export function validate(doc: Obj, saved?: Obj): Errors {
         break
       }
     }
+  const proxies = getIn(doc, ['server', 'trusted_proxies'])
+  if (Array.isArray(proxies))
+    for (const p of proxies.map((v) => String(v).trim())) {
+      const [addr, bits, extra] = p.split('/')
+      const v4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(addr)
+      const v6 = !v4 && addr.includes(':') && /^\[?[0-9a-fA-F:.]+\]?$/.test(addr)
+      const max = v4 ? 32 : 128
+      const msg =
+        !p || (!v4 && !v6) || extra !== undefined || (bits !== undefined && !(/^\d+$/.test(bits) && +bits <= max))
+          ? `${p}: give an IP address or CIDR range, such as 172.16.0.0/12`
+          : bits !== undefined && +bits === 0
+            ? `${p}: trusting every address would let any client choose its address; list your proxy's address or network`
+            : ''
+      if (msg) {
+        errs[pathKey(['server', 'trusted_proxies'])] = msg
+        break
+      }
+    }
   const names = new Map<string, number>()
   for (const kind of kinds) {
     const list = (doc[kind] as Obj[] | undefined) ?? []
