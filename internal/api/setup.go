@@ -36,7 +36,7 @@ func (s *Server) setupPage(w http.ResponseWriter, srv config.Server, next, msg s
 	}
 	action := html.EscapeString(srv.URLBase + "/setup")
 	nextField := `<input type="hidden" name="next" value="` + html.EscapeString(next) + `">`
-	body := `<form method="post" action="` + action + `">
+	body := `<form method="post" autocomplete="off" action="` + action + `">
 <h1>improve<span>arr</span></h1>
 <h2>Set up a login</h2>
 <p>Choose a username and password for improvearr. They are stored in its database as a hash, never as they are.</p>` + createErr + `

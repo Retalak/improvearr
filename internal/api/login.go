@@ -213,17 +213,22 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // WWW-Authenticate header, so the browser shows the page rather than its
 // own basic auth prompt.
 //
-// The fields have no autofocus. When the page is reached from another
-// improvearr page (signing out, a failed attempt), autofocus focuses the
-// username before password manager extensions start listening, so clicking
-// it fires no focus event and their autofill menu (e.g. Proton Pass's) never
-// opens. The setup page leaves it out for the same reason.
+// The form has autocomplete="off" so the browser's own form history stays out
+// of the way of password managers. Firefox otherwise saves the username typed
+// here and, on later visits, opens its suggestion list on the field, which
+// hides password manager menus such as Proton Pass's until the site's data is
+// cleared. Firefox reads the form's attribute for this; password managers
+// read the fields' autocomplete tokens, which stay as they are. The setup
+// page's form does the same.
+//
+// The fields have no autofocus, so a password manager sees the focus when the
+// user clicks into the field.
 func (s *Server) loginPage(w http.ResponseWriter, srv config.Server, next, msg string) {
 	s.loginPageCode(w, http.StatusUnauthorized, srv, next, msg)
 }
 
 func (s *Server) loginPageCode(w http.ResponseWriter, code int, srv config.Server, next, msg string) {
-	body := `<form method="post" action="` + html.EscapeString(srv.URLBase+"/login") + `">
+	body := `<form method="post" autocomplete="off" action="` + html.EscapeString(srv.URLBase+"/login") + `">
 <h1>improve<span>arr</span></h1>` + errorHTML(msg) + `
 <label>Username<input name="username" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
