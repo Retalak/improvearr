@@ -112,6 +112,22 @@ func TestUIShowsLoginFormNotBasicAuthPrompt(t *testing.T) {
 	}
 }
 
+// The login form keeps the browser's form history out of the way of password
+// managers (see loginPage) while the fields keep their autocomplete tokens,
+// which password managers use to recognise a login form.
+func TestLoginFormWorksWithPasswordManagers(t *testing.T) {
+	_, h := newLoginServer(t, "")
+	body := getWith(h, "/").Body.String()
+	for _, want := range []string{`<form method="post" autocomplete="off"`, `autocomplete="username"`, `autocomplete="current-password"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("login page lacks %s: %q", want, body)
+		}
+	}
+	if strings.Contains(body, "autofocus") {
+		t.Errorf("login page uses autofocus: %q", body)
+	}
+}
+
 func TestLoginSetsSessionCookie(t *testing.T) {
 	_, h := newLoginServer(t, "")
 	if rec := postLogin(h, "/login", "admin", "wrong", "/"); rec.Code != 401 || len(rec.Result().Cookies()) != 0 ||
