@@ -4,6 +4,8 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-02
+
 ### Added
 
 - `server.trusted_proxies` setting (also in Settings → Security): requests from the listed reverse proxies are taken to come from the client in `X-Forwarded-For` (or `X-Real-IP`), so failed UI sign-ins are limited per client instead of all clients behind the proxy sharing one limit, and log lines show the client's address. Empty by default, which keeps the old behaviour of ignoring those headers.
