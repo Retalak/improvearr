@@ -659,16 +659,25 @@ func (e *Engine) PurgeOld(ctx context.Context) {
 		return
 	}
 	e.lastPurge = now
-	n, err := e.store.PurgeDecided(ctx, now.Add(-Retention), now.Add(-UnmatchedRetention))
+	matched, unmatched, err := e.store.PurgeDecided(ctx, now.Add(-Retention), now.Add(-UnmatchedRetention))
 	if err != nil {
 		e.log.Error("purging old releases", "err", err)
 		e.act.Errorf("purging old releases: %v", err)
 		return
 	}
-	if n > 0 {
-		e.log.Info("purged old releases", "count", n)
-		e.act.Printf(activity.Info, "removed %d release(s) decided more than 30 days ago (7 for unmatched releases)", n)
+	if matched > 0 {
+		e.log.Info("purged old releases", "count", matched, "older_than", Retention)
+		e.act.Printf(activity.Info, "removed %d release(s) decided more than %s ago", matched, days(Retention))
 	}
+	if unmatched > 0 {
+		e.log.Info("purged old unmatched releases", "count", unmatched, "older_than", UnmatchedRetention)
+		e.act.Printf(activity.Info, "removed %d unmatched release(s) decided more than %s ago", unmatched, days(UnmatchedRetention))
+	}
+}
+
+// days formats a whole-day duration as "N days".
+func days(d time.Duration) string {
+	return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
 }
 
 // libraryCheckEvery is how often PurgeRemoved actually runs.

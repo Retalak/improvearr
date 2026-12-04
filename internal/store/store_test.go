@@ -134,12 +134,12 @@ func TestPurgeDecided(t *testing.T) {
 		}
 	}
 
-	n, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour), now.Add(-7*24*time.Hour))
+	matched, unmatched, err := s.PurgeDecided(ctx, now.Add(-30*24*time.Hour), now.Add(-7*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 3 {
-		t.Fatalf("purged %d rows, want 3", n)
+	if matched != 2 || unmatched != 1 {
+		t.Fatalf("purged %d matched and %d unmatched rows, want 2 and 1", matched, unmatched)
 	}
 	for _, id := range []int64{oldRejected, oldFailed, oldUnmatched} {
 		if _, err := s.Get(ctx, id); err != sql.ErrNoRows {
