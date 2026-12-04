@@ -732,20 +732,38 @@ func (s *Store) Blocked(ctx context.Context, instance, title string) (string, bo
 
 // PurgeDecided deletes candidates in a final status that were decided before
 // cutoff, or before unmatchedCutoff for unmatched releases, and returns how
-// many were removed. Upgrades (imported or pushed) are
-// never removed here: they stay until their media leaves the library (see
-// Upgraded and DeleteUpgraded).
-func (s *Store) PurgeDecided(ctx context.Context, cutoff, unmatchedCutoff time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM candidates
-		WHERE status NOT IN (?,?,?,?,?,?)
-		AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < CASE WHEN unmatched=1 THEN ? ELSE ? END
-		AND id NOT IN (SELECT candidate_id FROM upgrades)`,
-		StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting, StatusImported, StatusPushed,
-		unix(unmatchedCutoff), unix(cutoff))
+// many matched and unmatched releases were removed. Upgrades (imported or
+// pushed) are never removed here: they stay until their media leaves the
+// library (see Upgraded and DeleteUpgraded).
+func (s *Store) PurgeDecided(ctx context.Context, cutoff, unmatchedCutoff time.Time) (matched, unmatched int64, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return res.RowsAffected()
+	defer tx.Rollback()
+	purge := func(isUnmatched int, before time.Time) (int64, error) {
+		res, err := tx.ExecContext(ctx, `DELETE FROM candidates
+			WHERE status NOT IN (?,?,?,?,?,?)
+			AND unmatched=?
+			AND COALESCE(NULLIF(decided_at, 0), NULLIF(stage_at, 0), first_seen) < ?
+			AND id NOT IN (SELECT candidate_id FROM upgrades)`,
+			StatusHeld, StatusDownloading, StatusDownloaded, StatusImporting, StatusImported, StatusPushed,
+			isUnmatched, unix(before))
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+	if matched, err = purge(0, cutoff); err != nil {
+		return 0, 0, err
+	}
+	if unmatched, err = purge(1, unmatchedCutoff); err != nil {
+		return 0, 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return matched, unmatched, nil
 }
 
 // Upgraded returns an instance's imported and pushed candidates, oldest first.
