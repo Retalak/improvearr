@@ -4,6 +4,13 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
+### Fixed
+
+- Proton Pass now offers to fill the login and first-run setup pages. It didn't recognise them as login forms, because the form made up nearly the whole page.
+- The activity log now reports old matched and unmatched releases separately when it removes them: those decided more than 30 days ago, and unmatched ones decided more than 7 days ago. Before, all were counted as "decided more than 30 days ago".
+
 ## [0.1.2] - 2026-12-02
 
 ### Added
@@ -43,6 +50,8 @@ The first release. improvearr is beta software: start with `dry_run: true` and k
 - `improvearr --version` (and `improvearr version`).
 - Versioned database schema: later releases upgrade the database at start-up and save a copy of the old one first (`improvearr.db.v<N>.bak`).
 
-[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Retalak/improvearr/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/Retalak/improvearr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Retalak/improvearr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Retalak/improvearr/releases/tag/v0.1.0
