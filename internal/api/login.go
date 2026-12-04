@@ -213,22 +213,15 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // WWW-Authenticate header, so the browser shows the page rather than its
 // own basic auth prompt.
 //
-// The form has autocomplete="off" so the browser's own form history stays out
-// of the way of password managers. Firefox otherwise saves the username typed
-// here and, on later visits, opens its suggestion list on the field, which
-// hides password manager menus such as Proton Pass's until the site's data is
-// cleared. Firefox reads the form's attribute for this; password managers
-// read the fields' autocomplete tokens, which stay as they are. The setup
-// page's form does the same.
-//
 // The fields have no autofocus, so a password manager sees the focus when the
-// user clicks into the field.
+// user clicks into the field. See writeAuthPage for the page's structure,
+// which Proton Pass needs to recognise the form.
 func (s *Server) loginPage(w http.ResponseWriter, srv config.Server, next, msg string) {
 	s.loginPageCode(w, http.StatusUnauthorized, srv, next, msg)
 }
 
 func (s *Server) loginPageCode(w http.ResponseWriter, code int, srv config.Server, next, msg string) {
-	body := `<form method="post" autocomplete="off" action="` + html.EscapeString(srv.URLBase+"/login") + `">
+	body := `<form method="post" action="` + html.EscapeString(srv.URLBase+"/login") + `">
 <h1>improve<span>arr</span></h1>` + errorHTML(msg) + `
 <label>Username<input name="username" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
@@ -248,6 +241,13 @@ func errorHTML(msg string) string {
 // writeAuthPage writes a page of the login or setup flow. These pages are
 // self-contained (no scripts or assets), because nothing else is served
 // until the user signs in or sets up a login.
+//
+// The forms sit in a <main>, not directly in <body>. Proton Pass skips a
+// form that is a child of <body> and holds 70% or more of the page's
+// elements, taking it for a form that wraps a whole page (as on old ASP.NET
+// sites) rather than a login form. It then never offered to fill the login
+// page, unless something else on the page made the form a smaller share of
+// it, such as the script and iframe Cloudflare injects for its bot checks.
 func writeAuthPage(w http.ResponseWriter, code int, title, body string) {
 	page := `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -255,7 +255,8 @@ func writeAuthPage(w http.ResponseWriter, code int, title, body string) {
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#1f1f23;color:#e6e6e6;padding:16px}
+body{margin:0;background:#1f1f23;color:#e6e6e6}
+main{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px}
 form{width:100%;max-width:360px;background:#2a2a30;border:1px solid #3a3a42;border-radius:6px;padding:24px;display:flex;flex-direction:column;gap:12px}
 h1{margin:0 0 4px;font-size:20px}h1 span{color:#5d9cec}
 h2{margin:0;font-size:15px}
@@ -275,9 +276,9 @@ details.skip summary{list-style:none;cursor:pointer;color:#9a9aa5;border:1px sol
 details.skip summary::-webkit-details-marker{display:none}
 details.skip summary:hover,details.skip summary:focus-visible{color:#e6e6e6;border-color:#9a9aa5}
 details.skip[open] summary{display:none}
-</style></head><body>
+</style></head><body><main>
 ` + body + `
-</body></html>`
+</main></body></html>`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)

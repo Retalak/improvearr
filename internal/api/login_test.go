@@ -112,15 +112,15 @@ func TestUIShowsLoginFormNotBasicAuthPrompt(t *testing.T) {
 	}
 }
 
-// The login form keeps the browser's form history out of the way of password
-// managers (see loginPage) while the fields keep their autocomplete tokens,
-// which password managers use to recognise a login form.
+// Proton Pass ignores a form that is a child of <body> and makes up most of
+// the page (see writeAuthPage), so the form must sit in a wrapper. The fields
+// keep the autocomplete tokens password managers use to recognise a login.
 func TestLoginFormWorksWithPasswordManagers(t *testing.T) {
 	_, h := newLoginServer(t, "")
 	body := getWith(h, "/").Body.String()
-	for _, want := range []string{`<form method="post" autocomplete="off"`, `autocomplete="username"`, `autocomplete="current-password"`} {
+	for _, want := range []string{"<body><main>\n<form ", "</form>\n</main></body>", `autocomplete="username"`, `autocomplete="current-password"`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("login page lacks %s: %q", want, body)
+			t.Errorf("login page lacks %q: %q", want, body)
 		}
 	}
 	if strings.Contains(body, "autofocus") {
