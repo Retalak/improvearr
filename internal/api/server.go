@@ -26,6 +26,7 @@ import (
 	"github.com/Retalak/improvearr/internal/settings"
 	"github.com/Retalak/improvearr/internal/sources"
 	"github.com/Retalak/improvearr/internal/store"
+	"github.com/Retalak/improvearr/internal/update"
 )
 
 type Server struct {
@@ -41,6 +42,7 @@ type Server struct {
 	prowlarr func() *sources.Prowlarr // set by SetProwlarr; nil or returning nil = no Prowlarr
 	settings Settings                 // set by SetSettings; nil = the Settings page can't edit anything
 	login    *auth.Manager            // set by SetLogin; nil = no login (the UI is open)
+	updates  func() update.Info       // set by SetUpdates; nil = no update checker
 	limiter  *auth.Limiter            // failed sign-ins per client
 
 	refusedHosts sync.Map     // host names refused by checkHost, for logging each once
@@ -81,6 +83,10 @@ func (s *Server) SetConfig(cfg *config.Config) { s.cfg.Store(cfg) }
 // Call it before serving.
 func (s *Server) SetProwlarr(poller func() *sources.Prowlarr) { s.prowlarr = poller }
 
+// SetUpdates gives the server the update checker's latest result, shown in
+// the status response and at /api/v1/update. Call it before serving.
+func (s *Server) SetUpdates(info func() update.Info) { s.updates = info }
+
 // Close ends open log streams so the HTTP server can shut down promptly.
 // Register it with http.Server.RegisterOnShutdown.
 func (s *Server) Close() { close(s.done) }
@@ -99,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/settings/apikey/regenerate", s.regenerateAPIKey)
 	mux.HandleFunc("POST /api/v1/settings/test", s.testConnection)
 	mux.HandleFunc("POST /api/v1/settings/profiles", s.listProfiles)
+	mux.HandleFunc("GET /api/v1/update", s.getUpdate)
 	mux.HandleFunc("GET /api/v1/logs", s.getLogs)
 	mux.HandleFunc("GET /api/v1/logs/stream", s.streamLogs)
 
@@ -338,7 +345,27 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		monitoring = append(monitoring, st)
 	}
 	writeJSON(w, 200, map[string]any{"version": s.version, "counts": counts, "queued": queued, "instances": insts,
-		"downloadClients": clients, "monitoring": monitoring})
+		"downloadClients": clients, "monitoring": monitoring, "update": s.updateInfo()})
+}
+
+// updateInfo is the running build and the last update check, nil without a checker.
+func (s *Server) updateInfo() *update.Info {
+	if s.updates == nil {
+		return nil
+	}
+	in := s.updates()
+	return &in
+}
+
+// getUpdate returns the running build and the result of the last update check.
+func (s *Server) getUpdate(w http.ResponseWriter, r *http.Request) {
+	in := s.updateInfo()
+	if in == nil {
+		d := update.Describe(s.version, "")
+		d.Enabled = false
+		in = &d
+	}
+	writeJSON(w, 200, in)
 }
 
 // listCandidates returns candidates, newest first. Query parameters: status,

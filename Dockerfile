@@ -22,7 +22,7 @@ RUN GOARM=${TARGETVARIANT#v} go build modernc.org/sqlite golang.org/x/crypto/bcr
 ARG VERSION=dev
 COPY . .
 COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
-RUN GOARM=${TARGETVARIANT#v} go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /improvearr ./cmd/improvearr
+RUN GOARM=${TARGETVARIANT#v} go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.distribution=docker" -o /improvearr ./cmd/improvearr
 
 # The image's user and its /config folder are made on the build platform too,
 # so no step runs under emulation. The base image already has the CA

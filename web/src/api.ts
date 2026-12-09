@@ -82,8 +82,25 @@ export interface LogEntry {
   message: string
 }
 
+// The running build and the result of the last update check (see internal/update).
+export interface UpdateInfo {
+  version: string
+  channel: 'stable' | 'prerelease' | 'edge' | 'dev'
+  install: 'docker' | 'binary' | 'source'
+  commit?: string
+  enabled: boolean
+  checked?: string
+  available: boolean
+  latest?: string
+  behind?: number
+  url?: string
+  upgrade?: string
+  error?: string
+}
+
 export interface StatusResponse {
   version: string
+  update?: UpdateInfo | null
   counts: Partial<Record<Status, number>>
   // Held entries: each group of held releases counts once.
   queued?: number

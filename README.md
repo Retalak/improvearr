@@ -171,6 +171,8 @@ Check the [changelog](CHANGELOG.md) before upgrading. When a new version changes
 
 `improvearr --version` prints the version you're running; the web UI shows it at the bottom of the sidebar.
 
+**Update check.** Every 6 hours improvearr asks GitHub (`api.github.com`; the request carries only improvearr's version, in its User-Agent) whether something newer is out on the channel you installed from: a newer commit on `main` if you run the `:edge` image, a newer release if you run a release (`:latest`, a version tag or a release binary), and a newer release or pre-release if you run a pre-release. The sidebar then shows an *Update available* link; hover or tap the version badge for details. Builds from source aren't checked. To turn it off, set `IMPROVEARR_UPDATE_CHECK=false` (or run with `-update-check=false`).
+
 ## Setup
 
 1. **Download client category.** improvearr creates the `improvearr` category in qBittorrent if it's missing. In SABnzbd, create the category yourself. Its folder must be reachable from Sonarr/Radarr's containers, but **don't** set it as the category in any *arr download client.
