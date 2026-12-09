@@ -4,6 +4,14 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- Update check: every 6 hours improvearr asks GitHub whether a newer version is out on the channel it was installed from: a newer commit on `main` for the `:edge` image, a newer release for a release (Docker or binary), and a newer release or pre-release for a pre-release. When there is one, the sidebar shows an *Update available* link to the release (or, for edge, the new commits), and the log says so once. Builds from source aren't checked. Turn it off with `IMPROVEARR_UPDATE_CHECK=false` or `-update-check=false`. The result is also at `GET /api/v1/update`.
+
+### Changed
+
+- The version at the bottom of the sidebar is now a badge: a green dot when it's up to date, blue when an update is available, and an *edge* or *dev* label for those builds. Hover or tap it for the channel, the install type, when it last checked and how to update.
+
 ## [0.1.3] - 2026-12-04
 
 ### Fixed

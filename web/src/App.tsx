@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { api, apiURL, login, type Candidate, type CandidatePage, type Service, type Status, type StatusResponse, type SyncStatus } from './api'
+import { api, apiURL, login, type Candidate, type CandidatePage, type Service, type Status, type StatusResponse, type SyncStatus, type UpdateInfo } from './api'
 import Filters, { defaultFilter, isDefaultFilter, type ReleaseFilter } from './Filters'
 import Logs from './Logs'
 import { Tooltip } from './Tooltip'
@@ -285,6 +285,91 @@ function syncTooltip(s: SyncStatus) {
   const left = s.next ? new Date(s.next).getTime() - now : NaN
   const next = isNaN(left) ? '—' : left > 0 ? fmtSpan(left) : 'now'
   return `Last sync: ${last}\nNext sync: ${next}`
+}
+
+const installNames: Record<UpdateInfo['install'], string> = { docker: 'Docker', binary: 'Binary', source: 'Source build' }
+const channelNames: Record<UpdateInfo['channel'], string> = {
+  stable: 'Stable',
+  prerelease: 'Pre-release',
+  edge: 'Edge',
+  dev: 'Development',
+}
+
+// The version as the sidebar shows it: "v0.3.0", or the commit for an edge build.
+function shortVersion(u: UpdateInfo) {
+  if (u.channel === 'edge' && u.commit) return u.commit
+  return /^\d/.test(u.version) ? `v${u.version}` : u.version
+}
+
+function updateTooltip(u: UpdateInfo) {
+  const lines = [`improvearr ${u.version}`, `${channelNames[u.channel]} · ${installNames[u.install]}`]
+  if (u.channel === 'dev') lines.push('Development builds are not checked for updates.')
+  else if (!u.enabled) lines.push('Update checks are turned off.')
+  else {
+    if (u.available) {
+      lines.push(
+        u.channel === 'edge'
+          ? `${u.behind} new commit${u.behind === 1 ? '' : 's'} on main (${u.latest})`
+          : `Version ${u.latest} is available`,
+      )
+      if (u.upgrade) lines.push(`To update: ${u.upgrade}`)
+    } else if (u.checked) lines.push('Up to date')
+    if (u.checked) lines.push(`Checked ${fmtSpan(Date.now() - new Date(u.checked).getTime())} ago`)
+    else if (!u.error) lines.push('Checking for updates…')
+    if (u.error) lines.push(`Last check failed: ${u.error}`)
+  }
+  return lines.join('\n')
+}
+
+// The sidebar's footer: an update notice when there is one, then the version
+// (its tip has the details) and Sign out.
+function Footer({ version, update, signOut }: { version?: string; update?: UpdateInfo | null; signOut: boolean }) {
+  if (!version) return null
+  const u: UpdateInfo = update ?? {
+    version,
+    channel: 'dev',
+    install: 'source',
+    enabled: false,
+    available: false,
+  }
+  const state = u.available ? 'outdated' : u.enabled && u.checked && !u.error ? 'current' : 'unknown'
+  return (
+    <footer>
+      {u.available && u.url && (
+        <a className="update" href={u.url} target="_blank" rel="noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 19V5M5 12l7-7 7 7" />
+          </svg>
+          <span>
+            <strong>Update available</strong>
+            <small>
+              {u.channel === 'edge'
+                ? `${u.behind} new commit${u.behind === 1 ? '' : 's'} on edge`
+                : `v${u.latest} · see what's new`}
+            </small>
+          </span>
+        </a>
+      )}
+      <div className="footer-row">
+        <Tooltip
+          className={`version ${state}`}
+          label={`Version ${u.version}`}
+          tip={<span className="service-tip">{updateTooltip(u)}</span>}
+        >
+          <span className="version-num">{shortVersion(u)}</span>
+          {/* A pre-release's version already says so (-rc.1). */}
+          {(u.channel === 'edge' || u.channel === 'dev') && <span className={`channel ${u.channel}`}>{u.channel}</span>}
+        </Tooltip>
+        {signOut ? (
+          <form method="post" action={apiURL('/logout')}>
+            <button type="submit" className="signout">
+              Sign out
+            </button>
+          </form>
+        ) : null}
+      </div>
+    </footer>
+  )
 }
 
 function Services({ title, items }: { title: string; items?: Service[] | null }) {
@@ -664,16 +749,7 @@ export default function App() {
           <Services title="Download clients" items={status?.downloadClients} />
           <Services title="Monitoring" items={status?.monitoring} />
         </div>
-        <footer>
-          {status?.version}
-          {login ? (
-            <form method="post" action={apiURL('/logout')}>
-              <button type="submit" className="signout">
-                Sign out
-              </button>
-            </form>
-          ) : null}
-        </footer>
+        <Footer version={status?.version} update={status?.update} signOut={!!login} />
       </aside>
 
       <main>

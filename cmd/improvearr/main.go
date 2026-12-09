@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	// Time zone data built in, so schedule.timezone and TZ work where the
@@ -25,12 +26,18 @@ import (
 	"github.com/Retalak/improvearr/internal/engine"
 	"github.com/Retalak/improvearr/internal/reload"
 	"github.com/Retalak/improvearr/internal/store"
+	"github.com/Retalak/improvearr/internal/update"
 	"github.com/Retalak/improvearr/internal/web"
 )
 
 // version is set at build time (-ldflags "-X main.version=0.1.0"). Builds
 // from an untagged checkout without the Makefile report "dev".
 var version = "dev"
+
+// distribution is how this build is shipped: "docker" for the Docker image,
+// "binary" for the release archives, empty for a build from source. It decides
+// what the update check looks for and how it says to upgrade.
+var distribution = ""
 
 // versionString is what -version prints, e.g.
 // "improvearr 0.1.0 (go1.26.0 linux/amd64)".
@@ -54,6 +61,8 @@ func main() {
 	watch := flag.Duration("config-watch", durationEnvOr("IMPROVEARR_CONFIG_WATCH", 5*time.Second),
 		"how often to check the config file for changes (0 = only reload on SIGHUP)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	updateCheck := flag.Bool("update-check", boolEnvOr("IMPROVEARR_UPDATE_CHECK", true),
+		"check GitHub for a newer version every 6 hours and show it in the web UI")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(versionString())
@@ -61,7 +70,7 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	if err := run(*cfgPath, *watch, log); err != nil {
+	if err := run(*cfgPath, *watch, *updateCheck, log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
@@ -77,8 +86,8 @@ func permissionHint(err error) error {
 	return err
 }
 
-func run(cfgPath string, watch time.Duration, log *slog.Logger) error {
-	err := runApp(cfgPath, watch, log)
+func run(cfgPath string, watch time.Duration, updateCheck bool, log *slog.Logger) error {
+	err := runApp(cfgPath, watch, updateCheck, log)
 	return permissionHint(err)
 }
 
@@ -102,7 +111,7 @@ func readOrCreateConfig(cfgPath string, log *slog.Logger) ([]byte, error) {
 	return os.ReadFile(cfgPath)
 }
 
-func runApp(cfgPath string, watch time.Duration, log *slog.Logger) error {
+func runApp(cfgPath string, watch time.Duration, updateCheck bool, log *slog.Logger) error {
 	raw, err := readOrCreateConfig(cfgPath, log)
 	if err != nil {
 		return err
@@ -155,6 +164,9 @@ func runApp(cfgPath string, watch time.Duration, log *slog.Logger) error {
 	apiSrv := api.New(cfg, eng, st, act, web.FS(), log, version)
 	apiSrv.SetProwlarr(prowlarr.Poller)
 	apiSrv.SetLogin(login)
+	updates := update.NewChecker(version, distribution, updateCheck, log)
+	go updates.Run(ctx)
+	apiSrv.SetUpdates(updates.Info)
 
 	// Config changes are picked up from the file (every `watch`) and on SIGHUP.
 	reloader := &reload.Reloader{Path: cfgPath, Log: log, Activity: act, Store: st, Engine: eng,
@@ -232,6 +244,17 @@ func durationEnvOr(k string, def time.Duration) time.Duration {
 		}
 		return def
 	}
+}
+
+// boolEnvOr reads an on/off setting from the environment.
+func boolEnvOr(k string, def bool) bool {
+	switch strings.ToLower(os.Getenv(k)) {
+	case "0", "off", "false", "no":
+		return false
+	case "1", "on", "true", "yes":
+		return true
+	}
+	return def
 }
 
 func envOr(k, def string) string {
