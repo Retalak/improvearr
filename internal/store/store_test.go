@@ -262,6 +262,48 @@ func TestPage(t *testing.T) {
 	}
 }
 
+// TestPageUpgradedByDecision checks that final releases are listed by when
+// they were decided, not when they were first seen: an older release can be
+// imported after a newer one.
+func TestPageUpgradedByDecision(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "decided.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	base := time.Now().Add(-time.Hour)
+	add := func(title string, st Status, decided time.Time) {
+		t.Helper()
+		c := &Candidate{Instance: "s", Source: "t", Title: title, Protocol: "torrent",
+			Status: StatusHeld, FirstSeen: base, HoldUntil: base}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		c.Status, c.DecidedAt = st, &decided
+		if err := s.Save(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Inserted (first seen) in this order, decided in another.
+	add("old", StatusImported, base.Add(30*time.Minute))
+	add("mid", StatusPushed, base.Add(10*time.Minute))
+	add("new", StatusImported, base.Add(20*time.Minute))
+
+	cs, _, err := s.Page(ctx, PageOpts{Statuses: []Status{StatusImported, StatusPushed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.Title)
+	}
+	if want := "old,new,mid"; strings.Join(got, ",") != want {
+		t.Errorf("got %v, want %s", got, want)
+	}
+}
+
 func TestPageFilter(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(filepath.Join(t.TempDir(), "filter.db"))

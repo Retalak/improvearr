@@ -487,7 +487,8 @@ const entryKey = `CASE WHEN group_key='' THEN '#'||id ELSE group_key END`
 // them when every one skips the delay. It is the time the web UI counts down to.
 const entryDue = `COALESCE(MIN(CASE WHEN skip_delay=0 THEN hold_until END), MIN(hold_until))`
 
-// Page returns one page of candidates, newest first, and the total number of
+// Page returns one page of candidates, newest first (by decision time when
+// every status is final, else by when first seen), and the total number of
 // entries (releases, or groups and lone releases when Grouped) matching opts.
 // Grouped, the releases of an entry are adjacent and entries are ordered by
 // their due time (entryDue), soonest first, then by age, oldest first.
@@ -534,12 +535,29 @@ func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, erro
 			}
 		}
 	} else {
-		cs, err = s.query(ctx, where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+		// Final releases (the Upgraded and Rejected tabs) are listed by when
+		// they were decided, the time the UI shows: a release first seen long
+		// ago can be imported or rejected after newer ones.
+		order := `id DESC`
+		if allTerminal(opts.Statuses) {
+			order = `COALESCE(NULLIF(decided_at, 0), first_seen) DESC, id DESC`
+		}
+		cs, err = s.query(ctx, where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	return cs, total, nil
+}
+
+// allTerminal reports whether statuses is non-empty and every one is final.
+func allTerminal(statuses []Status) bool {
+	for _, st := range statuses {
+		if !st.Terminal() {
+			return false
+		}
+	}
+	return len(statuses) > 0
 }
 
 // CountEntries returns the number of entries with one of statuses (every
