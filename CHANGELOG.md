@@ -13,6 +13,10 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 - The queue lists entries by when they're due, soonest at the top, instead of by their newest release. Group outline colors now follow that order from top to bottom, instead of going to the oldest groups first.
 - The version at the bottom of the sidebar is now a badge: a green dot when it's up to date, blue when an update is available, and an *edge* or *dev* label for those builds. Hover or tap it for the channel, the install type, when it last checked and how to update.
 
+### Fixed
+
+- On the Queue page, the *When* tooltip of an expanded group's releases below the first now opens next to the time. Before, it was pushed down by the row's position on the page, often off the screen.
+
 ## [0.1.3] - 2026-12-04
 
 ### Fixed
