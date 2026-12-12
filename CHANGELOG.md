@@ -16,6 +16,7 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 ### Fixed
 
 - The Upgraded and Rejected tabs list releases by when they were imported, pushed or rejected, newest at the top, the time they show. They were listed by when each release was first seen, so one found earlier but imported later could appear below newer upgrades.
+- On the Queue page, the *When* tooltip of an expanded group's releases below the first now opens next to the time. Before, it was pushed down by the row's position on the page, often off the screen.
 
 ## [0.1.3] - 2026-12-04
 
