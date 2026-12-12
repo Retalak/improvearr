@@ -374,7 +374,8 @@ func (s *Server) getUpdate(w http.ResponseWriter, r *http.Request) {
 // releases the *arr matched to something; only: only those it matched to
 // nothing), limit (default 200, at most 1000), offset, and group=1 to page by
 // entry, where releases sharing a group key count as one and are never split
-// across pages. The X-Total-Count header holds the number of matching entries.
+// across pages, and entries come soonest due first. The X-Total-Count header
+// holds the number of matching entries.
 func (s *Server) listCandidates(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	opts := store.PageOpts{}

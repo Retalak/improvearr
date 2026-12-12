@@ -252,9 +252,9 @@ func TestPage(t *testing.T) {
 	check("releases p1", PageOpts{Statuses: held, Limit: 2}, 6, "b2", "lone2")
 	check("releases p2", PageOpts{Statuses: held, Limit: 2, Offset: 2}, 6, "a2", "lone1")
 	check("all statuses", PageOpts{Limit: 1}, 7, "b2")
-	// Entries: b (newest b2), lone2, a (newest a2), lone1. Groups stay whole.
-	check("entries p1", PageOpts{Statuses: held, Limit: 2, Grouped: true}, 4, "b2", "b1", "lone2")
-	check("entries p2", PageOpts{Statuses: held, Limit: 2, Offset: 2, Grouped: true}, 4, "a2", "a1", "lone1")
+	// Entries, all due at once, so oldest first: a, b, lone1, lone2. Groups stay whole.
+	check("entries p1", PageOpts{Statuses: held, Limit: 2, Grouped: true}, 4, "a2", "a1", "b2", "b1")
+	check("entries p2", PageOpts{Statuses: held, Limit: 2, Offset: 2, Grouped: true}, 4, "lone1", "lone2")
 	check("entries past end", PageOpts{Statuses: held, Limit: 2, Offset: 4, Grouped: true}, 4)
 
 	if n, err := s.CountEntries(ctx, StatusHeld); err != nil || n != 4 {
@@ -355,7 +355,7 @@ func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
 		got = append(got, mark+c.Title)
 	}
 	// Group a matches through a.usenet and comes back whole (held releases only), b not at all.
-	want := "lone.usenet,a.usenet,-a.torrent"
+	want := "a.usenet,-a.torrent,lone.usenet"
 	if total != 2 || strings.Join(got, ",") != want {
 		t.Errorf("got %v (total %d), want %s (total 2)", got, total, want)
 	}
@@ -369,6 +369,55 @@ func TestPageGroupedFilterKeepsWholeGroups(t *testing.T) {
 		if c.FilteredOut {
 			t.Errorf("%s marked filtered out without a filter", c.Title)
 		}
+	}
+}
+
+// Grouped entries come soonest due first. An entry is due at the earliest hold
+// of its releases that share the delay timer: a release that skips the delay
+// counts only when all of them do. A release the filter hides still counts.
+func TestPageGroupedByDue(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "due.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	now := time.Now().Truncate(time.Second)
+	add := func(title, group, protocol string, hold time.Duration, skip bool) {
+		t.Helper()
+		c := &Candidate{Instance: "s", GroupKey: group, Source: "t", Title: title, Protocol: protocol,
+			Status: StatusHeld, FirstSeen: now, HoldUntil: now.Add(hold), SkipDelay: skip}
+		if err := s.Insert(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("late", "late", "torrent", 3*time.Hour, false)
+	add("a.timed", "a", "torrent", 2*time.Hour, false)
+	add("a.repack", "a", "usenet", 0, true) // due now, but a counts down to a.timed
+	add("soon", "", "usenet", time.Hour, false)
+	add("b.torrent", "b", "torrent", 30*time.Minute, false)
+	add("b.usenet", "b", "usenet", 4*time.Hour, false) // a wait on another release extended this one
+	add("repack", "", "torrent", 0, true)              // every release skips the delay: due now
+
+	page := func(f Filter) string {
+		t.Helper()
+		cs, _, err := s.Page(ctx, PageOpts{Statuses: []Status{StatusHeld}, Grouped: true, Filter: f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range cs {
+			got = append(got, c.Title)
+		}
+		return strings.Join(got, ",")
+	}
+	if got, want := page(Filter{}), "repack,b.usenet,b.torrent,soon,a.repack,a.timed,late"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	// b matches through b.usenet alone and keeps b.torrent's earlier hold.
+	if got, want := page(Filter{Protocols: []string{"usenet"}}), "b.usenet,b.torrent,soon,a.repack,a.timed"; got != want {
+		t.Errorf("filtered: got %s, want %s", got, want)
 	}
 }
 

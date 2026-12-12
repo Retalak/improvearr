@@ -162,17 +162,11 @@ function groupRows(rows: Candidate[]): Group[] {
     const key = c.groupKey || `#${c.id}`
     byKey.set(key, [...(byKey.get(key) ?? []), c])
   }
-  // Colors go by age: the oldest group on screen gets the palette's first color,
-  // the next oldest the second, and so on, cycling once the palette runs out.
-  // Candidate ids grow as releases arrive, so a group's lowest id is its age.
-  const groups = [...byKey].map(([key, rs]) => ({ key, rows: rs, oldest: Math.min(...rs.map((c) => c.id)) }))
-  const rank = new Map(
-    groups
-      .filter((g) => g.rows.length > 1)
-      .sort((a, b) => a.oldest - b.oldest)
-      .map((g, i) => [g.key, groupColors[i % groupColors.length]]),
-  )
-  return groups.map(({ key, rows: rs }) => {
+  // Groups keep the server's order (soonest due first). Colors follow it: the top
+  // group gets the palette's first color, the next the second, and so on, cycling
+  // once the palette runs out. Lone releases have no outline and take no color.
+  let n = 0
+  return [...byKey].map(([key, rs]) => {
     if (rs.length < 2) return { key, rows: rs, picks: new Set([rs[0].id]), color: '' }
     // Picks come from every release of the group, including any the filters hide.
     const sorted = [...rs].sort(byPick)
@@ -181,7 +175,7 @@ function groupRows(rows: Candidate[]): Group[] {
       key,
       rows: [...sorted.filter((c) => picks.has(c.id)), ...sorted.filter((c) => !picks.has(c.id))],
       picks,
-      color: rank.get(key)!,
+      color: groupColors[n++ % groupColors.length],
     }
   })
 }

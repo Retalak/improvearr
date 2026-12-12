@@ -482,10 +482,15 @@ func pageWhere(statuses []Status, f Filter) (string, []any) {
 // when it has no group key (as the web UI groups the queue).
 const entryKey = `CASE WHEN group_key='' THEN '#'||id ELSE group_key END`
 
+// entryDue is the SQL for an entry's due time, for use with GROUP BY entryKey:
+// the earliest hold of its releases that share the delay timer, or of all of
+// them when every one skips the delay. It is the time the web UI counts down to.
+const entryDue = `COALESCE(MIN(CASE WHEN skip_delay=0 THEN hold_until END), MIN(hold_until))`
+
 // Page returns one page of candidates, newest first, and the total number of
 // entries (releases, or groups and lone releases when Grouped) matching opts.
 // Grouped, the releases of an entry are adjacent and entries are ordered by
-// their newest release.
+// their due time (entryDue), soonest first, then by age, oldest first.
 func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, error) {
 	limit := opts.Limit
 	if limit <= 0 || limit > 1000 {
@@ -501,11 +506,15 @@ func (s *Store) Page(ctx context.Context, opts PageOpts) ([]Candidate, int, erro
 	if opts.Grouped {
 		// Entries are picked by the filter; their releases only by status.
 		swhere, sargs := pageWhere(opts.Statuses, Filter{})
-		page := `WITH page AS (SELECT ` + entryKey + ` AS k, MAX(id) AS newest FROM candidates ` + where +
-			` GROUP BY k ORDER BY newest DESC LIMIT ? OFFSET ?) `
-		pargs := append(append([]any{}, args...), limit, offset)
+		// The due time counts all of an entry's releases with one of the
+		// statuses, filtered out or not, as the UI's countdown does.
+		page := `WITH due AS (SELECT ` + entryKey + ` AS k, ` + entryDue + ` AS due, MIN(id) AS oldest FROM candidates ` +
+			swhere + ` GROUP BY k), ` +
+			`page AS (SELECT k, due, oldest FROM due WHERE k IN (SELECT ` + entryKey + ` FROM candidates ` + where +
+			`) ORDER BY due, oldest LIMIT ? OFFSET ?) `
+		pargs := append(append(append([]any{}, sargs...), args...), limit, offset)
 		q := page + `SELECT ` + cols + ` FROM candidates JOIN page ON ` + entryKey + `=page.k ` + swhere +
-			` ORDER BY page.newest DESC, id DESC`
+			` ORDER BY page.due, page.oldest, id DESC`
 		rows, err := s.db.QueryContext(ctx, q, append(append([]any{}, pargs...), sargs...)...)
 		if err != nil {
 			return nil, 0, err
