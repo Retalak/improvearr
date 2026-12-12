@@ -2,7 +2,7 @@
 //
 // It serves the built web UI with made-up queue data in place of a running improvearr,
 // opens the Queue page in headless Chromium, expands the Severance group and saves a
-// 1800x1001 screenshot at 2x. Times are relative to now, so every run looks the same.
+// full-page screenshot of an 1800x1001 window at 2x. Times are relative to now, so every run looks the same.
 //
 // Needs Node and Playwright with Chromium (not a dependency of this repo). From the repo root:
 //
