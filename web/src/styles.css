@@ -183,7 +183,9 @@ tbody.group tr.group-toggle > td { padding: 0 6px 2px; text-align: right; }
 .group-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
 .group-toggle svg.open { transform: rotate(180deg); }
 /* Expanding a group slides its extra releases in; collapsing fades them out before they go. */
-tbody.group tr.cand.extra { animation: row-in .16s cubic-bezier(.2, .8, .3, 1) both; }
+/* No fill on the way in: a transform kept after the animation would make the row the
+   containing block of its fixed-position tooltips (Tooltip.tsx), throwing them off. */
+tbody.group tr.cand.extra { animation: row-in .16s cubic-bezier(.2, .8, .3, 1); }
 tbody.group tr.cand.extra.leaving { animation: row-out .11s ease-in both; pointer-events: none; }
 @keyframes row-in { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes row-out { to { opacity: 0; transform: translateY(-4px); } }
