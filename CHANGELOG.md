@@ -4,6 +4,8 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-12
+
 ### Added
 
 - Update check: every 6 hours improvearr asks GitHub whether a newer version is out on the channel it was installed from: a newer commit on `main` for the `:edge` image, a newer release for a release (Docker or binary), and a newer release or pre-release for a pre-release. When there is one, the sidebar shows an *Update available* link to the release (or, for edge, the new commits), and the log says so once. Builds from source aren't checked. Turn it off with `IMPROVEARR_UPDATE_CHECK=false` or `-update-check=false`. The result is also at `GET /api/v1/update`.
@@ -64,7 +66,8 @@ The first release. improvearr is beta software: start with `dry_run: true` and k
 - `improvearr --version` (and `improvearr version`).
 - Versioned database schema: later releases upgrade the database at start-up and save a copy of the old one first (`improvearr.db.v<N>.bak`).
 
-[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Retalak/improvearr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Retalak/improvearr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Retalak/improvearr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Retalak/improvearr/compare/v0.1.0...v0.1.1
