@@ -12,6 +12,7 @@ import (
 
 	"github.com/Retalak/improvearr/internal/config"
 	"github.com/Retalak/improvearr/internal/loginguard"
+	"github.com/Retalak/improvearr/internal/neturl"
 )
 
 type sabnzbd struct {
@@ -37,11 +38,11 @@ func (s *sabnzbd) api(ctx context.Context, q url.Values, out any) error {
 	q.Set("output", "json")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url+"/api?"+q.Encode(), nil)
 	if err != nil {
-		return err
+		return neturl.ShortError(err)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return err
+		return neturl.ShortError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {

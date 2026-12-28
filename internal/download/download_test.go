@@ -36,6 +36,42 @@ func TestInfoHash(t *testing.T) {
 	}
 }
 
+func TestInfoHashLevels(t *testing.T) {
+	nested := func(open string, n int) []byte {
+		return []byte("d1:a" + strings.Repeat(open, n) + strings.Repeat("e", n) + "4:info" + info + "e")
+	}
+	for _, open := range []string{"l", "d1:k"} {
+		if _, err := InfoHash(nested(open, maxDepth)); err != nil {
+			t.Errorf("%d levels of %q: %v", maxDepth, open, err)
+		}
+		for _, n := range []int{maxDepth + 1, 5 << 20 / len(open)} {
+			if _, err := InfoHash(nested(open, n)); err == nil || !strings.Contains(err.Error(), "levels") {
+				t.Errorf("%d levels of %q: err = %v", n, open, err)
+			}
+		}
+	}
+}
+
+func TestRequestErrorsNameHostOnly(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	base := srv.URL
+	srv.Close() // nothing listens there now
+	c, err := New(config.DownloadClient{Name: "sab", Type: "sabnzbd", URL: base, APIKey: "value1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, fetchErr := fetchTorrent(context.Background(), &http.Client{}, base+"/value1/file?k=value1")
+	_, _, parseErr := fetchTorrent(context.Background(), &http.Client{}, base+"/\x01?k=value1")
+	for name, err := range map[string]error{"ping": c.Ping(context.Background()), "fetch": fetchErr, "parse": parseErr} {
+		if err == nil || strings.Contains(err.Error(), "value1") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if !strings.Contains(fetchErr.Error(), base) {
+		t.Errorf("fetch: %v doesn't name %s", fetchErr, base)
+	}
+}
+
 func TestMagnetHash(t *testing.T) {
 	hexHash := "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"
 	if h, err := MagnetHash("magnet:?xt=urn:btih:" + strings.ToUpper(hexHash) + "&dn=x"); err != nil || h != hexHash {

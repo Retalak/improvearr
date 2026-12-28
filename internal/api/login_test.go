@@ -172,7 +172,8 @@ func TestLoginSetsSessionCookie(t *testing.T) {
 
 func TestLoginDoesNotRedirectOffSite(t *testing.T) {
 	_, h := newLoginServer(t, "")
-	for _, next := range []string{"https://evil.example/", "//evil.example/", `/\evil.example`, "x"} {
+	for _, next := range []string{"https://evil.example/", "//evil.example/", `/\evil.example`, "x",
+		"/\t/other.example", "/\n/other.example", "/\r/other.example", "/\x7f/other.example", `/a\b`} {
 		if rec := postLogin(h, "/login", "admin", "secret12", next); rec.Header().Get("Location") != "/" {
 			t.Errorf("next %q redirected to %q", next, rec.Header().Get("Location"))
 		}

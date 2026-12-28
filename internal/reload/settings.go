@@ -86,6 +86,9 @@ func (r *Reloader) SaveSettings(ctx context.Context, doc []byte, ver string) (*s
 	if err != nil {
 		return nil, settings.Invalid(err)
 	}
+	if err := config.CheckFileSettings(raw, out); err != nil {
+		return nil, settings.Invalid(err)
+	}
 
 	var writeErr error
 	write := func() error {
@@ -217,6 +220,9 @@ func (r *Reloader) DecodeSettingsEntity(ctx context.Context, kind string, doc []
 		return err
 	}
 	if err := n.Decode(out); err != nil {
+		return settings.Invalid(err)
+	}
+	if err := config.CheckEntryFileSettings(raw, out); err != nil {
 		return settings.Invalid(err)
 	}
 	if err := config.ReadSecretFiles(out); err != nil {
