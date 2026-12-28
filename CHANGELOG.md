@@ -4,6 +4,19 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-28
+
+**This release contains security fixes. All users should update.** Details will be published on the [security advisories page](https://github.com/Retalak/improvearr/security/advisories).
+
+### Changed
+
+- The `password_file` and `api_key_file` settings can only be added or changed by editing `config.yml`. Existing ones keep working, and the Settings page already showed them as read-only. If you change the URL of an entry that uses one, do that in `config.yml` too.
+- Updated Alpine, `golang.org/x/crypto` and the UI's build tools.
+
+### Security
+
+- Security fixes in settings, download and sign-in handling.
+
 ## [0.1.4] - 2026-12-12
 
 ### Added
@@ -66,7 +79,8 @@ The first release. improvearr is beta software: start with `dry_run: true` and k
 - `improvearr --version` (and `improvearr version`).
 - Versioned database schema: later releases upgrade the database at start-up and save a copy of the old one first (`improvearr.db.v<N>.bak`).
 
-[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/Retalak/improvearr/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/Retalak/improvearr/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Retalak/improvearr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Retalak/improvearr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Retalak/improvearr/compare/v0.1.1...v0.1.2
