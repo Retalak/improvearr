@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/Retalak/improvearr/internal/neturl"
 )
 
 // fetchTorrent downloads a .torrent file. Indexers (and Prowlarr) sometimes
@@ -34,7 +36,7 @@ func fetchTorrent(ctx context.Context, hc *http.Client, u string) (data []byte, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", neturl.ShortError(err)
 	}
 	resp, err := c.Do(req)
 	if err != nil {
@@ -43,7 +45,7 @@ func fetchTorrent(ctx context.Context, hc *http.Client, u string) (data []byte, 
 		if errors.As(err, &ue) && strings.HasPrefix(ue.URL, "magnet:") {
 			return nil, ue.URL, nil
 		}
-		return nil, "", err
+		return nil, "", neturl.ShortError(err)
 	}
 	defer resp.Body.Close()
 	if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && strings.HasPrefix(loc, "magnet:") {
@@ -73,7 +75,7 @@ func InfoHash(torrent []byte) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		end, err := bSkip(torrent, next)
+		end, err := bSkip(torrent, next, maxDepth)
 		if err != nil {
 			return "", err
 		}
@@ -108,8 +110,12 @@ func bString(b []byte, i int) (string, int, error) {
 	return string(b[start : start+n]), start + n, nil
 }
 
-// bSkip returns the index just past the bencoded value starting at i.
-func bSkip(b []byte, i int) (int, error) {
+// maxDepth is how many levels of lists and dictionaries a torrent may have.
+const maxDepth = 100
+
+// bSkip returns the index just past the bencoded value starting at i, which
+// may have up to depth levels.
+func bSkip(b []byte, i, depth int) (int, error) {
 	if i >= len(b) {
 		return 0, errors.New("torrent: truncated")
 	}
@@ -124,10 +130,13 @@ func bSkip(b []byte, i int) (int, error) {
 		}
 		return j + 1, nil
 	case c == 'l' || c == 'd':
+		if depth <= 0 {
+			return 0, fmt.Errorf("torrent: more than %d levels", maxDepth)
+		}
 		j := i + 1
 		for j < len(b) && b[j] != 'e' {
 			var err error
-			if j, err = bSkip(b, j); err != nil {
+			if j, err = bSkip(b, j, depth-1); err != nil {
 				return 0, err
 			}
 		}

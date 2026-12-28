@@ -96,3 +96,42 @@ func TestLimiter(t *testing.T) {
 		t.Error("refused after a success")
 	}
 }
+
+func TestLimiterCountsAttemptsInProgress(t *testing.T) {
+	for _, succeed := range []bool{false, true} {
+		l := NewLimiter(3, time.Minute)
+		for range 3 {
+			if ok, _ := l.Allow("a"); !ok {
+				t.Fatal("refused early")
+			}
+		}
+		next := make(chan bool, 1)
+		go func() {
+			ok, _ := l.Allow("a")
+			next <- ok
+		}()
+		select {
+		case ok := <-next:
+			t.Fatalf("a 4th attempt didn't wait (allowed %t)", ok)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if ok, _ := l.Allow("b"); !ok {
+			t.Error("another client refused")
+		}
+		l.Fail("a")
+		l.Fail("a")
+		if succeed {
+			l.Succeed("a")
+		} else {
+			l.Fail("a")
+		}
+		select {
+		case ok := <-next:
+			if ok != succeed {
+				t.Errorf("last attempt succeeded %t: next allowed %t", succeed, ok)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waiting after the attempts ended")
+		}
+	}
+}

@@ -246,3 +246,88 @@ func TestSavedConfigFileMode(t *testing.T) {
 		}
 	}
 }
+
+// The *_file settings are edited in config.yml: the Settings page keeps the
+// ones there are, and can't add or change them.
+func TestFileSettingsAreKeptAsSaved(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	keyFile, other := filepath.Join(dir, "key"), filepath.Join(dir, "other")
+	for _, p := range []string{keyFile, other} {
+		if err := os.WriteFile(p, []byte("0123456789abcdef0123456789abcdef"), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yml := strings.Replace(baseConfig, "{name: tv, url: http://sonarr, api_key: k}", "{name: tv, url: http://sonarr, api_key_file: "+keyFile+"}", 1)
+	h := newHarness(t, yml)
+
+	entries := []struct {
+		kind, doc string
+		ok        bool
+	}{
+		{"sonarr", `{"name":"renamed","url":"http://sonarr/","api_key_file":"` + keyFile + `"}`, true},
+		{"sonarr", `{"name":"tv","url":"http://other","api_key_file":"` + keyFile + `"}`, false},
+		{"sonarr", `{"name":"tv","url":"http://sonarr","api_key_file":"` + other + `"}`, false},
+		{"sonarr", `{"<<":{"api_key_file":"` + other + `"},"name":"tv","url":"http://other"}`, false},
+		{"download_client", `{"name":"qb","type":"qbittorrent","url":"http://qb","password_file":"` + other + `"}`, false},
+		{"download_client", `{"name":"s","type":"sabnzbd","url":"http://sonarr","api_key_file":"` + keyFile + `"}`, false},
+		{"prowlarr", `{"url":"http://p","api_key_file":"` + other + `"}`, false},
+		{"tracearr", `{"url":"http://t","api_key_file":"` + other + `"}`, false},
+	}
+	for _, e := range entries {
+		var out any
+		var secret *string
+		switch e.kind {
+		case "sonarr":
+			v := &config.ArrInstance{}
+			out, secret = v, &v.APIKey
+		case "download_client":
+			v := &config.DownloadClient{}
+			out, secret = v, &v.Password
+		case "prowlarr":
+			v := &config.Prowlarr{}
+			out, secret = v, &v.APIKey
+		case "tracearr":
+			v := &config.Tracearr{}
+			out, secret = v, &v.APIKey
+		}
+		err := h.r.DecodeSettingsEntity(ctx, e.kind, []byte(e.doc), out)
+		if e.ok && (err != nil || *secret == "") {
+			t.Errorf("%s: value %q, err %v", e.doc, *secret, err)
+		}
+		if !e.ok && *secret != "" {
+			t.Errorf("%s: decoded", e.doc)
+		}
+	}
+
+	for name, edit := range map[string]func(m map[string]any){
+		"new server file": func(m map[string]any) { m["server"] = map[string]any{"api_key_file": other} },
+		"new client file": func(m map[string]any) {
+			m["download_clients"].([]any)[0].(map[string]any)["password_file"] = other
+		},
+		"changed file": func(m map[string]any) { m["sonarr"].([]any)[0].(map[string]any)["api_key_file"] = other },
+		"changed URL":  func(m map[string]any) { m["sonarr"].([]any)[0].(map[string]any)["url"] = "http://other" },
+		"new prowlarr": func(m map[string]any) {
+			m["prowlarr"] = map[string]any{"url": "http://p", "api_key_file": other}
+		},
+	} {
+		snap, m := settingsDoc(t, h)
+		edit(m)
+		_, err := save(t, h, m, snap.Version)
+		var invalid *settings.InvalidError
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "config file") {
+			t.Errorf("%s: err = %v, want an InvalidError", name, err)
+		}
+		if raw, _ := os.ReadFile(h.path); string(raw) != yml {
+			t.Fatalf("%s: file changed:\n%s", name, raw)
+		}
+	}
+	// Dropping a file setting for a value works.
+	snap, m := settingsDoc(t, h)
+	tv := m["sonarr"].([]any)[0].(map[string]any)
+	delete(tv, "api_key_file")
+	tv["api_key"], tv["url"] = "typed", "http://other"
+	if _, err := save(t, h, m, snap.Version); err != nil {
+		t.Error(err)
+	}
+}

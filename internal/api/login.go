@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Retalak/improvearr/internal/config"
 )
@@ -119,11 +120,15 @@ func secureRequest(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-// safeNext returns next if it is a path on this server, else "/". It stops
-// the login form from redirecting to another site.
+// safeNext returns next if it is a plain path on this server, else "/".
 func safeNext(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
 		return "/"
+	}
+	for _, c := range next {
+		if c == '\\' || unicode.IsControl(c) {
+			return "/"
+		}
 	}
 	return next
 }
