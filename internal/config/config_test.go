@@ -255,3 +255,38 @@ sonarr: [{name: a, url: http://a, api_key: k, mode: push}]`); err == nil {
 		t.Error("a negative fallback_delay should fail")
 	}
 }
+
+func TestProwlarrCategories(t *testing.T) {
+	parse := func(extra string) (*Config, error) {
+		return Parse([]byte("prowlarr: {url: http://p, api_key: k"+extra+"}"), "test")
+	}
+	for _, c := range []struct {
+		name, extra string
+		want        []int // nil = error
+	}{
+		{"unset", "", []int{2000, 5000}},
+		{"empty", ", categories: []", []int{2000, 5000}},
+		{"custom", ", categories: [2040, 5040]", []int{2040, 5040}},
+		{"one kind", ", categories: [5070]", []int{5070}},
+		{"range ends", ", categories: [2000, 2999, 5000, 5999]", []int{2000, 2999, 5000, 5999}},
+		{"music", ", categories: [2000, 3000]", nil},
+		{"past TV", ", categories: [6000]", nil},
+		{"not a number", ", categories: [tv]", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := parse(c.extra)
+			if c.want == nil {
+				if err == nil {
+					t.Fatalf("accepted: %v", cfg.Prowlarr.Categories)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(cfg.Prowlarr.Categories, c.want) {
+				t.Fatalf("categories = %v, want %v", cfg.Prowlarr.Categories, c.want)
+			}
+		})
+	}
+}

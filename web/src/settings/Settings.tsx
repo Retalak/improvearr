@@ -901,6 +901,7 @@ function Prowlarr({ doc, update, errors }: TabProps) {
   const keyFile = secretFile(doc, ['prowlarr', 'api_key'])
   const interval = b('interval')
   const ids = b('indexer_ids')
+  const cats = b('categories')
   const ms = durationMs(interval.value ?? '15m')
   return (
     <Optional
@@ -931,6 +932,13 @@ function Prowlarr({ doc, update, errors }: TabProps) {
         </Field>
         <Field label="Indexer IDs" help="Only poll these Prowlarr indexers, by ID (the number in the indexer’s URL in Prowlarr). Empty = all indexers.">
           <TagsInput numeric value={Array.isArray(ids.value) ? ids.value : []} placeholder="All indexers" onChange={(v) => ids.set(v.length ? v : undefined)} />
+        </Field>
+        <Field
+          label="Categories"
+          error={cats.error}
+          help="Only poll these Newznab categories: 2xxx are movies (for Radarr), 5xxx are TV (for Sonarr). 2000 and 5000 cover all of each; 2040 and 5040 are HD only. Once you list any, only those are polled, so include both kinds if you use both apps. Empty = 2000 and 5000."
+        >
+          <TagsInput numeric value={Array.isArray(cats.value) ? cats.value : []} placeholder="2000, 5000" onChange={(v) => cats.set(v.length ? v : undefined)} />
         </Field>
       </Section>
     </Optional>

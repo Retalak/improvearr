@@ -90,6 +90,8 @@ prowlarr:
   api_key: "<prowlarr api key>"
   interval: 15m               # each poll queries every indexer; below 10m risks bans
   # indexer_ids: [1, 2]       # default: all indexers
+  # categories: [2000, 5000]  # Newznab categories to poll: 2xxx = movies (Radarr), 5xxx = TV (Sonarr).
+                              # Default: all of both. e.g. [2040, 2045, 5040, 5045] = HD and UHD only
 
 # Tracearr public API (Settings → API keys in Tracearr; key starts with trr_pub_).
 tracearr:

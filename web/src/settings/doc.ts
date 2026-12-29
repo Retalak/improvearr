@@ -210,6 +210,12 @@ export function validate(doc: Obj, saved?: Obj): Errors {
     req(['prowlarr', 'url'], 'URL')
     reqSecret(['prowlarr', 'api_key'], 'API key')
     dur(['prowlarr', 'interval'])
+    const cats = getIn(doc, ['prowlarr', 'categories'])
+    if (Array.isArray(cats)) {
+      const bad = cats.find((c) => !/^[25]\d{3}$/.test(String(c)))
+      if (bad !== undefined)
+        errs[pathKey(['prowlarr', 'categories'])] = `${bad}: use a movie (2000-2999) or TV (5000-5999) category`
+    }
   }
   if (doc.tracearr != null) {
     req(['tracearr', 'url'], 'URL')

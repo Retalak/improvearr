@@ -4,6 +4,10 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- `prowlarr.categories` setting (also in Settings → Prowlarr): the Newznab categories to poll, such as `[2040, 5040]` for HD only. The default is still all movies (2000) and all TV (5000).
+
 ## [0.1.5] - 2026-12-29
 
 **This release contains security fixes. All users should update.** Details will be published on the [security advisories page](https://github.com/Retalak/improvearr/security/advisories).

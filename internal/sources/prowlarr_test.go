@@ -176,3 +176,29 @@ func TestPing(t *testing.T) {
 		t.Fatalf("bad key: %v", err)
 	}
 }
+
+// A poll asks Prowlarr for exactly the configured categories.
+func TestPollCategories(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()["categories"]
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for extra, want := range map[string]string{
+		"":                           "2000,5000",
+		", categories: [2040, 5040]": "2040,5040",
+	} {
+		cfg, err := config.Parse([]byte("prowlarr: {url: "+srv.URL+", api_key: k"+extra+"}"), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewProwlarr(*cfg.Prowlarr, nil, nil, log, nil).poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if s := strings.Join(got, ","); s != want {
+			t.Errorf("config %q polled categories %s, want %s", extra, s, want)
+		}
+	}
+}

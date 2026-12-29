@@ -23,7 +23,8 @@ import (
 
 // Prowlarr polls Prowlarr's search endpoint with an empty query, which returns
 // each indexer's latest releases (equivalent to an RSS sync), and routes them by
-// Newznab category: 2xxx → Radarr instances, 5xxx → Sonarr instances.
+// Newznab category: 2xxx → Radarr instances, 5xxx → Sonarr instances. The
+// categories setting narrows which of them are asked for.
 //
 // Every poll makes Prowlarr query each indexer live, so the time of the last
 // poll is saved and a restart waits out the rest of the interval instead of
@@ -251,8 +252,9 @@ func (p *Prowlarr) markPolled(ctx context.Context, at time.Time) {
 
 func (p *Prowlarr) poll(ctx context.Context) (SyncResult, error) {
 	q := url.Values{"type": {"search"}, "query": {""}, "limit": {"100"}}
-	q.Add("categories", "2000")
-	q.Add("categories", "5000")
+	for _, id := range p.cfg.Categories {
+		q.Add("categories", strconv.Itoa(id))
+	}
 	for _, id := range p.cfg.IndexerIDs {
 		q.Add("indexerIds", strconv.Itoa(id))
 	}
@@ -327,9 +329,9 @@ func kindFor(cats []struct {
 }) (arr.Kind, bool) {
 	for _, c := range cats {
 		switch {
-		case c.ID >= 5000 && c.ID < 6000:
+		case config.IsTVCategory(c.ID):
 			return arr.Sonarr, true
-		case c.ID >= 2000 && c.ID < 3000:
+		case config.IsMovieCategory(c.ID):
 			return arr.Radarr, true
 		}
 	}
