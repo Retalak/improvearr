@@ -4,7 +4,7 @@ All notable changes to improvearr are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-## [0.1.5] - 2026-12-28
+## [0.1.5] - 2026-12-29
 
 **This release contains security fixes. All users should update.** Details will be published on the [security advisories page](https://github.com/Retalak/improvearr/security/advisories).
 
