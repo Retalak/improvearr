@@ -129,12 +129,26 @@ const DefaultProwlarrInterval = 15 * time.Minute
 // indexers may rate-limit or ban for polling too often.
 const MinSafeProwlarrInterval = 10 * time.Minute
 
+// DefaultProwlarrCategories are the Newznab categories polled by default: all
+// movies (2000) and all TV (5000).
+var DefaultProwlarrCategories = []int{2000, 5000}
+
+// IsMovieCategory reports whether a Newznab category is a movie one (2xxx),
+// whose releases go to Radarr.
+func IsMovieCategory(id int) bool { return id >= 2000 && id < 3000 }
+
+// IsTVCategory reports whether a Newznab category is a TV one (5xxx), whose
+// releases go to Sonarr.
+func IsTVCategory(id int) bool { return id >= 5000 && id < 6000 }
+
 type Prowlarr struct {
 	URL        string   `yaml:"url" json:"url"`
 	APIKey     string   `yaml:"api_key" json:"-"`
 	APIKeyFile string   `yaml:"api_key_file" json:"-"`
 	Interval   Duration `yaml:"interval" json:"interval"`
 	IndexerIDs []int    `yaml:"indexer_ids" json:"indexer_ids,omitempty"`
+	// Categories are the Newznab categories to poll; empty = DefaultProwlarrCategories.
+	Categories []int `yaml:"categories" json:"categories,omitempty"`
 }
 
 type Tracearr struct {
@@ -354,8 +368,18 @@ func Parse(raw []byte, name string) (*Config, error) {
 	if cfg.Server.TrustedProxies, err = NormalizeTrustedProxies(cfg.Server.TrustedProxies); err != nil {
 		return nil, err
 	}
-	if cfg.Prowlarr != nil && cfg.Prowlarr.Interval == 0 {
-		cfg.Prowlarr.Interval = Duration(DefaultProwlarrInterval)
+	if cfg.Prowlarr != nil {
+		if cfg.Prowlarr.Interval == 0 {
+			cfg.Prowlarr.Interval = Duration(DefaultProwlarrInterval)
+		}
+		if len(cfg.Prowlarr.Categories) == 0 {
+			cfg.Prowlarr.Categories = slices.Clone(DefaultProwlarrCategories)
+		}
+		for _, id := range cfg.Prowlarr.Categories {
+			if !IsMovieCategory(id) && !IsTVCategory(id) {
+				return nil, fmt.Errorf("prowlarr: categories must be movie (2000-2999) or TV (5000-5999) categories, got %d", id)
+			}
+		}
 	}
 	if cfg.Tracearr != nil && cfg.Tracearr.CacheTTL == 0 {
 		cfg.Tracearr.CacheTTL = Duration(15 * time.Second)
